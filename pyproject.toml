@@ -52,6 +52,8 @@ Documentation = "https://docs.qcloud.qpiai.tech/"
 Repository = "https://github.com/qpiai/quantum-sdk"
 "Qcloud App" = "https://qcloud.qpiai.tech/"
 "Bug Tracker" = "https://github.com/qpiai/quantum-sdk/issues"
+Changelog = "https://github.com/qpiai/quantum-sdk/blob/main/CHANGELOG.md"
+"Release Notes" = "https://github.com/qpiai/quantum-sdk/releases"
 
 [project.optional-dependencies]
 dev = [

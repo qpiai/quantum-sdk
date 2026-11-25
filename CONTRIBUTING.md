@@ -25,6 +25,8 @@ We welcome code contributions! To submit a code contribution:
 - Write docstrings for all public methods and classes
 - Ensure all existing tests pass before submitting
 - Add tests for new functionality
+- Add a line under `[Unreleased]` in `CHANGELOG.md` for any user-visible change, in the same merge request; list breaking changes under **Breaking**
+- At release time, rename `[Unreleased]` to the version and build the GitHub release notes from that section, adding highlights and migration examples
 
 #### Setting Up Development Environment
 

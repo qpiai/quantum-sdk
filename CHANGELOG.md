@@ -1,0 +1,105 @@
+# Changelog
+
+All notable changes to the `qpiai-quantum` package are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project uses [Semantic Versioning](https://semver.org/). While the
+version is below 1.0, a minor release (0.x → 0.y) may contain breaking changes;
+they are always listed under **Breaking**.
+
+## [Unreleased]
+
+## [0.8.0] - 2026-11-05
+
+### Breaking
+
+- **Python 3.11 or newer is required.** Python 3.10 is no longer supported.
+- **Device selection uses `device_name=`.** The `Backend` enum and `backend=`
+  arguments are removed. An explicit execution method must match the selected
+  device.
+- **VQE energy estimation is chosen with `estimator=`** (`"auto"`, `"sampled"`
+  or `"exact"`). Device selection and energy estimation are separate choices.
+- **Numeric angles in custom QAOA/VQE circuits are fixed unless marked with
+  `parameterize()`.** Built-in ansatz builders mark their adjustable angles
+  automatically:
+
+  ```python
+  from qpiai_quantum import Circuit
+  from qpiai_quantum.algorithms.opt import parameterize
+
+  circuit = Circuit(2)
+  circuit.ry(0, 0.0)
+  parameterize(circuit, parameter_index=0)
+  ```
+
+- **`custom_ansatz` is removed.** It was never implemented; pass a `Circuit` or
+  use a supported ansatz builder.
+- **Binary job results require a `qpiai_binary_artifacts` version 1
+  manifest.** Legacy single-array binary results are no longer supported. JSON
+  result handling is unchanged.
+
+### Added
+
+- Composable QAOA with initial-state and mixer components, warm starts, CVaR
+  aggregation, seeded multi-start and execution budgets. Objective execution
+  budgets do not include final sampling or provider retries.
+- Explicit variational parameter binding shared by QAOA and VQE, including
+  shared angles, scales, offsets and multi-angle gates.
+- Device discovery and capability-based validation through `list_devices()`
+  and `DeviceRegistry`.
+- `login()` can resolve an existing or environment-provided API key.
+- `GateMatrices.RY` and `RZ` work through either the class or an instance.
+
+### Changed
+
+- Shared decoding across job retrieval and execution, including nested counts,
+  statevectors, density matrices, timing and metadata.
+- Existing per-API device and timeout defaults are retained.
+
+### Security
+
+- Dependencies updated to patched releases.
+
+## [0.7.5] - 2026-10-13
+
+### Fixed
+
+- VQE keeps the declared qubit count when a Hamiltonian acts on only part of
+  the register, for built-in and custom ansatze and across repeated solver
+  runs. For example, a three-qubit solver evaluating `Z0` keeps all three
+  qubits.
+- A constant Hamiltonian is supported without building a zero-qubit circuit;
+  `2.5 I` evaluates to 2.5 on the declared register.
+- A Hamiltonian that exceeds the declared register, or a custom ansatz with a
+  mismatched width, is rejected with an actionable error.
+
+## [0.7.4] - 2026-10-12
+
+### Added
+
+- Canonical quantum amplitude estimation (QAE) built on phase estimation.
+- `device_name` parameter on algorithms, defaulting to `QpiAI-QSV-Local`.
+- Centralized authentication and job credit estimation.
+- QRNG device selection.
+
+### Fixed
+
+- QAE controlled-power ordering, and custom `is_good_state` predicates.
+- Controlled Grover operator phase.
+- VQE parameter binding, molecular energy evaluation, result flags and count
+  ordering.
+- Gate semantics now agree between simulation and QASM export.
+- Cloud result artifacts are decoded and validated, including binary pointers.
+- Local execution validation and rejection of missing simulator state.
+- `relative_entropy_coherence` calculation.
+
+### Security
+
+- Dependencies (cryptography, pip, tornado) updated to patched releases.
+
+## [0.7.1] - WITHDRAWN
+
+Published from the wrong build and removed from PyPI. Use 0.7.4 or later.
+
+## [0.3.0] and earlier
+
+See the git history.
