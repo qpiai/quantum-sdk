@@ -145,6 +145,7 @@ class RandomCircuitGenerator:
                 break
 
     def generate(self) -> Circuit:
+        self.circ = Circuit(self.num_qubits, self.num_qubits)
         self._gate_counter = 0
 
         for _ in range(self.depth):
@@ -159,5 +160,4 @@ class RandomCircuitGenerator:
         return self
 
     def __next__(self):
-        self.circ = Circuit(self.num_qubits, self.num_qubits)
         return self.generate()
