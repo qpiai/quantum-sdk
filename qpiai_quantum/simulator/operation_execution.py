@@ -89,6 +89,37 @@ def project(
     return probability, collapsed
 
 
+PURITY_TOLERANCE = 1e-8
+"""Allowed shortfall of the normalized overlap |<a|b>| / (|a| |b|) from 1.
+
+Rounding moves a state's norm by roughly 1e-16 per gate. Normalizing removes
+that drift from the comparison, and 1e-8 still leaves room for ~10^8 gates of
+residual error while treating states with fidelity below 1 - 1e-8 as distinct.
+"""
+
+
+def is_pure(vectors: list[np.ndarray]) -> bool:
+    """Return whether measurement/reset branches describe one pure state.
+
+    Args:
+        vectors: Final statevector of each branch.
+
+    Returns:
+        True when there is a single branch (no measurement or reset split the
+        state, so it is pure by construction) or when every branch equals the
+        first up to a global phase, compared after normalizing both vectors.
+    """
+    if len(vectors) == 1:
+        return True
+    reference = vectors[0]
+    reference_norm = np.linalg.norm(reference)
+    for vector in vectors[1:]:
+        overlap = abs(np.vdot(reference, vector))
+        if overlap < (1.0 - PURITY_TOLERANCE) * reference_norm * np.linalg.norm(vector):
+            return False
+    return True
+
+
 def execute(
     operations: Iterable[CircuitOperation],
     state: np.ndarray,
@@ -176,10 +207,7 @@ def execute(
                 counts[key] = counts.get(key, 0) + int(frequency)
 
     vector = branches[0][1]
-    pure = all(
-        np.isclose(abs(np.vdot(vector, branch[1])), 1.0, rtol=0, atol=1e-12)
-        for branch in branches
-    )
+    pure = is_pure([branch[1] for branch in branches])
     density = None
     check_budget()
     if not pure:

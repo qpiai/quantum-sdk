@@ -18,6 +18,7 @@ from qpiai_quantum.icr.circuitoperation import (
     XGate,
 )
 from qpiai_quantum.icr.operationmodifiers import CustomControlOperation
+from qpiai_quantum.simulator.operation_execution import is_pure
 from qpiai_quantum.simulator.statevector import StatevectorSimulator
 
 
@@ -98,6 +99,22 @@ def test_measurement_removes_interference() -> None:
     assert "statevector" not in serialized
     assert serialized["job_metadata"]["state_kind"] == "mixed"
     assert len(serialized["density_matrix"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("vectors", "pure"),
+    [
+        # One branch is pure by construction, even with the rounding drift a
+        # deep circuit accumulates (~1e-11 here).
+        ([np.array([1.0 - 1e-11, 0.0])], True),
+        # Same state up to a global phase, with independent drift.
+        ([np.array([0.6, 0.8]), np.array([0.6j, 0.8j]) * (1 + 1e-11)], True),
+        ([np.array([1.0, 0.0]), np.array([0.0, 1.0])], False),
+    ],
+    ids=["one-branch-drift", "same-state-phase", "different-states"],
+)
+def test_purity_ignores_rounding_drift(vectors: list[np.ndarray], pure: bool) -> None:
+    assert is_pure(vectors) is pure
 
 
 def test_reset_entangled_qubit_preserves_other_qubit_uncertainty() -> None:

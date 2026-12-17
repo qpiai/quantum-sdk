@@ -8,6 +8,12 @@ they are always listed under **Breaking**.
 
 ## [Unreleased]
 
+### Added
+
+- `StatevectorSimulator.PARALLEL_MIN_QUBITS` (default 14) and
+  `StatevectorSimulator.MAX_THREADS` (default `None`, no limit) control
+  multi-threaded gate kernels.
+
 ### Changed
 
 - `VQESolver` runs Adam with `learning_rate=0.01` unless `run()` is given
@@ -24,6 +30,12 @@ they are always listed under **Breaking**.
   stop at `maxiter` without meeting their convergence tolerance; previously
   `success` was always true.
 - `VQESolver` warns when its optimizer stops without converging.
+- The local simulator runs circuits below 14 qubits on a single thread; on a
+  busy machine, small circuits no longer wait on every thread for each gate.
+  Multi-threaded kernels are used from `PARALLEL_MIN_QUBITS` upwards, never
+  with more threads than Numba's own count.
+- The local simulator no longer reports deep pure circuits as mixed because of
+  floating-point drift; a single branch is always pure.
 
 ### Security
 
