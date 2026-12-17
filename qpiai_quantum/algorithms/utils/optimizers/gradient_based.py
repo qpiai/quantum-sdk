@@ -85,7 +85,7 @@ def gradient_descent_optimize(
             - nfev: Total number of function evaluations
             - history: Energy values at each iteration
             - param_history: Parameter values at each iteration
-            - success: Whether optimization succeeded
+            - success: Whether the convergence tolerance was met before maxiter
     """
     # Use the history tracker
     tracker = HistoryTracker()
@@ -150,7 +150,7 @@ def gradient_descent_optimize(
             "history": tracker.energy_history,
             "param_history": tracker.param_history,
             "status": 0 if converged else 1,
-            "success": converged or actual_iterations == maxiter,
+            "success": converged,
             "message": f"Gradient descent {'converged' if converged else 'completed'} after {actual_iterations} iterations.",
         },
     )
@@ -198,7 +198,7 @@ def adam_optimize(
             - nfev: Total number of function evaluations
             - history: Energy values at each iteration
             - param_history: Parameter values at each iteration
-            - success: Whether optimization succeeded
+            - success: Whether the convergence tolerance was met before maxiter
     """
     # Use the history tracker
     tracker = HistoryTracker()
@@ -279,7 +279,7 @@ def adam_optimize(
             "history": tracker.energy_history,
             "param_history": tracker.param_history,
             "status": 0 if converged else 1,
-            "success": converged or actual_iterations == maxiter,
+            "success": converged,
             "message": f"Adam optimizer {'converged' if converged else 'completed'} after {actual_iterations} iterations.",
         },
     )
@@ -323,7 +323,7 @@ def adagrad_optimize(
             - nfev: Total number of function evaluations
             - history: Energy values at each iteration
             - param_history: Parameter values at each iteration
-            - success: Whether optimization succeeded
+            - success: Whether the convergence tolerance was met before maxiter
     """
     # Use the history tracker
     tracker = HistoryTracker()
@@ -394,7 +394,7 @@ def adagrad_optimize(
             "history": tracker.energy_history,
             "param_history": tracker.param_history,
             "status": 0 if converged else 1,
-            "success": converged or actual_iterations == maxiter,
+            "success": converged,
             "message": f"Adagrad optimizer {'converged' if converged else 'completed'} after {actual_iterations} iterations.",
         },
     )
@@ -434,7 +434,7 @@ def l_bfgs_b_optimize(
             - nfev: Total number of function evaluations
             - history: Energy values at each evaluation (wrapped objective)
             - param_history: Parameter values at each evaluation
-            - success: Whether optimization succeeded
+            - success: Whether SciPy reports successful convergence
     """
     if initial_point is None:
         raise ValueError("initial_point is required")
@@ -507,7 +507,7 @@ def cg_optimize(
             - nfev: Total number of function evaluations
             - history: Energy values at each evaluation (wrapped objective)
             - param_history: Parameter values at each evaluation
-            - success: Whether optimization succeeded
+            - success: Whether SciPy reports successful convergence
     """
     if initial_point is None:
         raise ValueError("initial_point is required")

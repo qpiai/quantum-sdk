@@ -242,6 +242,11 @@ def bind_parameters(circuit: Circuit, parameters: Iterable[float] | None) -> Cir
     if values is not None:
         # QAOA's logical slot declaration describes a template, not a bound circuit.
         metadata.get("qaoa", {}).pop("parameter_count", None)
+        # A suggested starting point only applies to the unbound template.
+        vqe_metadata = metadata.get("vqe", {})
+        vqe_metadata.pop("suggested_initial_point", None)
+        if "vqe" in metadata and not vqe_metadata:
+            del metadata["vqe"]
     result = Circuit(circuit.num_qubits, metadata=metadata)
     for operation in circuit.icr.evolve:
         result.add_operation(bind(operation))

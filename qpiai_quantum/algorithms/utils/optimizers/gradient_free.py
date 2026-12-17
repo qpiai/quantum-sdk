@@ -300,7 +300,7 @@ def spsa_optimize(
             "nit": actual_iterations,
             "history": tracker.energy_history,
             "param_history": tracker.param_history,
-            "success": converged or actual_iterations == maxiter,
+            "success": converged,
             "message": f"SPSA optimization {'converged' if converged else 'completed'} after {actual_iterations} iterations.",
         },
     )

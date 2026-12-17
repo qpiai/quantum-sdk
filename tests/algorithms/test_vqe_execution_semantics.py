@@ -1,6 +1,7 @@
 """Numerical VQE regressions with circuit execution isolated from authentication."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -189,10 +190,13 @@ def test_integer_initial_parameters_do_not_truncate_adam_gradients(
             counts={"0": zeros, "1": shots - zeros}, statevector=None
         )
 
-    with patch(
-        "qpiai_quantum.circuit.Circuit.run",
-        autospec=True,
-        side_effect=analytic_counts,
+    with (
+        patch(
+            "qpiai_quantum.circuit.Circuit.run",
+            autospec=True,
+            side_effect=analytic_counts,
+        ),
+        pytest.warns(UserWarning, match="without converging"),
     ):
         result = solver.run(
             hamiltonian=Hamiltonian([([(0, "Z")], 1.0)]),
@@ -202,3 +206,146 @@ def test_integer_initial_parameters_do_not_truncate_adam_gradients(
         )
     assert result.optimal_parameters[0] > 1.0
     assert result.optimal_energy < np.cos(1.0) - 1e-4
+
+
+def run_once(
+    solver: VQESolver, n_qubits: int, stub_optimizer: bool = True, **run_kwargs: Any
+) -> Any:
+    """Run VQE with circuit execution stubbed (no auth path).
+
+    By default the optimizer is replaced by one objective evaluation at the
+    chosen start; pass ``stub_optimizer=False`` to keep the solver's own
+    optimizer dispatch.
+    """
+    with ExitStack() as stack:
+        if stub_optimizer:
+            stack.enter_context(
+                patch.object(solver, "_optimize_parameters", side_effect=evaluate_once)
+            )
+        stack.enter_context(
+            patch(
+                "qpiai_quantum.circuit.Circuit.run",
+                autospec=True,
+                return_value=SimpleNamespace(
+                    counts={"0" * n_qubits: 16}, statevector=None
+                ),
+            )
+        )
+        return solver.run(
+            hamiltonian=Hamiltonian([([(0, "Z")], 1.0)]),
+            device_name="QpiAI-QSV-Lite",
+            method="statevector_sampling",
+            shots=16,
+            **run_kwargs,
+        )
+
+
+def ry_template(n_parameters: int) -> Circuit:
+    circuit = Circuit(1)
+    for index in range(n_parameters):
+        circuit.ry(0, 0.1)
+        parameterize(circuit, index)
+    return circuit
+
+
+@pytest.mark.parametrize(
+    ("initial_point", "expected", "source"),
+    [(None, [0.0, 0.0, 0.0], "ansatz"), ([0.1, 0.2, 0.3], [0.1, 0.2, 0.3], "user")],
+)
+def test_start_is_user_point_else_ansatz_suggestion(
+    initial_point: list[float] | None, expected: list[float], source: str
+) -> None:
+    from qpiai_quantum.applications.chemistry import uccsd_ansatz
+
+    solver = VQESolver(
+        n_qubits=4,
+        ansatz=lambda n: uccsd_ansatz(n, 2),
+        initial_point=initial_point,
+        verbose=False,
+    )
+    result = run_once(solver, 4)
+    assert result.metadata["initial_point"] == pytest.approx(expected)
+    assert result.metadata["initial_point_source"] == source
+
+
+def test_default_start_is_not_reused_after_changing_ansatz() -> None:
+    solver = VQESolver(n_qubits=1, ansatz=lambda _: ry_template(1), verbose=False)
+    assert run_once(solver, 1).metadata["initial_point_source"] == "random"
+    assert solver.initial_point is None
+
+    solver.with_ansatz(lambda _: ry_template(2))
+    assert len(run_once(solver, 1).metadata["initial_point"]) == 2
+
+
+def test_non_finite_ansatz_suggestion_is_rejected() -> None:
+    template = ry_template(2)
+    template.icr.metadata = {"vqe": {"suggested_initial_point": [0.0, np.nan]}}
+    solver = VQESolver(n_qubits=1, ansatz=lambda _: template, verbose=False)
+    with pytest.raises(ValueError, match="default starting point"):
+        run_once(solver, 1)
+
+
+@pytest.mark.parametrize(
+    ("run_kwargs", "learning_rate"), [({}, 0.01), ({"learning_rate": 0.2}, 0.2)]
+)
+def test_adam_default_learning_rate_and_non_convergence_warning(
+    run_kwargs: dict[str, float], learning_rate: float
+) -> None:
+    def stopped_at_limit(
+        objective: Callable[[np.ndarray], float],
+        initial_point: np.ndarray,
+        maxiter: int,
+        **kwargs: Any,
+    ) -> tuple[np.ndarray, float, dict[str, Any]]:
+        return (
+            initial_point,
+            objective(initial_point),
+            {"nit": maxiter, "success": False},
+        )
+
+    solver = VQESolver(
+        n_qubits=1, ansatz=lambda _: ry_template(1), max_iterations=3, verbose=False
+    )
+    with (
+        patch(
+            "qpiai_quantum.algorithms.opt.solvers.vqe.adam_optimize",
+            side_effect=stopped_at_limit,
+        ) as adam,
+        pytest.warns(
+            UserWarning, match="stopped after 3 iterations without converging"
+        ),
+    ):
+        run_once(solver, 1, stub_optimizer=False, **run_kwargs)
+    assert adam.call_args.kwargs["learning_rate"] == learning_rate
+
+
+def test_non_convergence_warning_without_iteration_count() -> None:
+    def stopped_at_limit(
+        objective: Callable[[np.ndarray], float],
+        initial_point: np.ndarray,
+        **kwargs: Any,
+    ) -> tuple[np.ndarray, float, dict[str, Any]]:
+        return (
+            initial_point,
+            objective(initial_point),
+            {"nit": None, "nfev": 7, "success": False},
+        )
+
+    solver = VQESolver(
+        n_qubits=1,
+        ansatz=lambda _: ry_template(1),
+        optimizer="cobyla",
+        max_iterations=3,
+        verbose=False,
+    )
+    with (
+        patch(
+            "qpiai_quantum.algorithms.opt.solvers.vqe.cobyla_optimize",
+            side_effect=stopped_at_limit,
+        ),
+        pytest.warns(
+            UserWarning, match="stopped after 7 energy evaluations without converging"
+        ) as caught,
+    ):
+        run_once(solver, 1, stub_optimizer=False)
+    assert "learning_rate" not in str(caught[0].message)

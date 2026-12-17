@@ -12,6 +12,8 @@ from qpiai_quantum.applications.chemistry import (
     uccsd_ansatz,
 )
 from qpiai_quantum.algorithms.opt.solvers.vqe import VQESolver, VQEResult
+from qpiai_quantum.algorithms.opt.parameters import bind_parameters
+from qpiai_quantum.simulator.statevector import StatevectorSimulator
 
 
 @pytest.mark.parametrize(
@@ -164,6 +166,14 @@ class TestChemistryModule(unittest.TestCase):
         vqe = VQESolver(n_qubits=4, ansatz=lambda n: ansatz)
         n_params = vqe.num_parameters
         self.assertEqual(n_params, 3)
+
+        # Zero amplitudes are the suggested VQE start: they leave the
+        # Hartree-Fock state |0011> (qubits 0 and 1 occupied, qubit 0 = LSB).
+        suggestion = ansatz.icr.metadata["vqe"]["suggested_initial_point"]
+        self.assertEqual(suggestion, [0.0] * 3)
+        start = bind_parameters(ansatz, suggestion)
+        state = StatevectorSimulator().run(start, shots=1, seed=7).statevector
+        self.assertAlmostEqual(abs(state[0b0011]), 1.0, places=9)
 
     @pytest.mark.skipif(
         os.environ.get("RUN_ALGO_CORRECTNESS") != "1" or not bool(os.getenv("API_KEY")),

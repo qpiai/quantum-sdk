@@ -77,8 +77,15 @@ class VQESolver(QuantumAlgorithm):
             arguments in multi-angle gates are supported. Old numeric placeholders
             must be explicitly marked when migrating custom builders.
         optimizer: Optimization method ('adam', 'gradient_descent', 'cobyla', 'spsa', etc.)
+            Adam uses ``learning_rate=0.01`` unless ``run()`` is given
+            ``learning_rate``. A ``UserWarning`` is issued when the optimizer
+            stops without meeting its convergence criterion.
         max_iterations: Maximum number of optimization iterations (default: 100)
-        initial_point: Initial parameters for optimization
+        initial_point: Initial parameters for optimization. If None, the
+            ansatz circuit's ``metadata["vqe"]["suggested_initial_point"]`` is
+            used when present (zeros, i.e. Hartree-Fock, for ``uccsd_ansatz``);
+            otherwise uniform random angles in [0, 2π). The start actually
+            used is reported in ``result.metadata["initial_point"]``.
         verbose: Enable printing of optimization progress and completion summaries (default: True)
         name: Name of this VQE instance
         gradient_step: Central-difference step in radians (default: 0.01).
@@ -708,6 +715,10 @@ class VQESolver(QuantumAlgorithm):
                 return self._compute_gradient(params, objective)
 
             if optimizer_name == "adam":
+                # Adam moves each angle by about learning_rate per iteration.
+                # 0.01 rad allows ~1 rad of travel in 100 iterations, enough to
+                # reach typical UCCSD amplitudes from the Hartree-Fock start.
+                kwargs.setdefault("learning_rate", 0.01)
                 return adam_optimize(
                     objective=objective,
                     gradient=gradient_wrapper,
@@ -736,6 +747,56 @@ class VQESolver(QuantumAlgorithm):
             )
         raise ValueError(
             f"Unknown optimizer: '{self.optimizer}'\n\nSupported gradient-free optimizers:\n  {', '.join(sorted(GRADIENT_FREE_OPTIMIZERS))}\n\nSupported gradient-based optimizers:\n  {', '.join(sorted(GRADIENT_BASED_OPTIMIZERS))}\n\nExample: VQESolver(n_qubits=2, optimizer='cobyla')"
+        )
+
+    @staticmethod
+    def _default_initial_point(
+        ansatz: Circuit, n_params: int
+    ) -> tuple[np.ndarray, str]:
+        """Pick starting angles when the caller gave no ``initial_point``.
+
+        Uses ``metadata["vqe"]["suggested_initial_point"]`` from the ansatz
+        circuit when present (for example zeros for ``uccsd_ansatz``, i.e. the
+        Hartree-Fock state), and falls back to uniform random angles in
+        [0, 2π) otherwise.
+
+        Returns:
+            The starting angles and their source, ``"ansatz"`` or ``"random"``.
+            Not validated here; ``run()`` checks every source in one place.
+        """
+        metadata = ansatz.icr.metadata or {}
+        suggested = metadata.get("vqe", {}).get("suggested_initial_point")
+        if suggested is None:
+            return np.random.uniform(0, 2 * np.pi, n_params), "random"
+        return np.array(suggested, dtype=float), "ansatz"
+
+    @staticmethod
+    def _validate_initial_point(params: np.ndarray, n_params: int, source: str) -> None:
+        """Require a 1-D vector of ``n_params`` finite values.
+
+        Args:
+            params: Starting angles about to be handed to the optimizer.
+            n_params: Number of adjustable parameters in the ansatz.
+            source: Where the angles came from: ``"user"``, ``"ansatz"`` or
+                ``"random"``. Only used to word the error.
+
+        Raises:
+            ValueError: If the shape, length or values are invalid.
+        """
+        if (
+            params.ndim == 1
+            and len(params) == n_params
+            and bool(np.all(np.isfinite(params)))
+        ):
+            return
+        if source == "user":
+            raise ValueError(
+                f"initial_point must contain exactly {n_params} finite values. "
+                "Numeric angles are fixed; mark adjustable arguments with parameterize()."
+            )
+        raise ValueError(
+            f"The default starting point (source: {source}) is not {n_params} "
+            "finite values. Pass initial_point explicitly."
         )
 
     @staticmethod
@@ -920,17 +981,16 @@ class VQESolver(QuantumAlgorithm):
         n_params = self._parameter_count(ansatz)
         if self.initial_point is not None:
             params = np.array(self.initial_point, dtype=float)
-            if (
-                params.ndim != 1
-                or len(params) != n_params
-                or (not np.all(np.isfinite(params)))
-            ):
-                raise ValueError(
-                    f"initial_point must contain exactly {n_params} finite values. Numeric angles are fixed; mark adjustable arguments with parameterize()."
-                )
+            initial_point_source = "user"
         else:
-            params = np.random.uniform(0, 2 * np.pi, n_params)
-            self.initial_point = params
+            # Not stored on self: a later run with another ansatz must pick
+            # its own default instead of reusing this one.
+            params, initial_point_source = self._default_initial_point(ansatz, n_params)
+        # Single check for every source, before the optimizer sees it.
+        self._validate_initial_point(params, n_params, initial_point_source)
+        start_point = params.copy()
+
+        # Check if Hamiltonian has X/Y terms
         terms = self.hamiltonian.get_hamiltonian_terms()
         has_xy = any((any((op in ["X", "Y"] for _, op in ops)) for ops, _ in terms))
         identity_constant = sum((coeff for ops, coeff in terms if not ops))
@@ -1027,6 +1087,25 @@ class VQESolver(QuantumAlgorithm):
             and actual_iterations is not None
             and (actual_iterations < self.max_iterations)
         )
+        if not opt_info.get("success", False):
+            if actual_iterations is not None:
+                progress = f"{actual_iterations} iterations"
+            else:
+                progress = f"{actual_nfev} energy evaluations"
+            settings = (
+                "max_iterations or learning_rate"
+                if str(self.optimizer).lower() in {"adam", "gradient_descent", "spsa"}
+                else "max_iterations"
+            )
+            warnings.warn(
+                f"VQE optimizer '{self.optimizer}' stopped after {progress} "
+                "without converging; the energy may be far from the minimum. "
+                f"Increase {settings}, or try another optimizer (for example "
+                "'cobyla' for few parameters, 'spsa' for noisy sampled energies).",
+                UserWarning,
+                stacklevel=2,
+            )
+
         if exact:
             optimal_energy = float(optimizer_energy)
             energy_standard_error = None
@@ -1091,6 +1170,8 @@ class VQESolver(QuantumAlgorithm):
                 "reverse_bits": reverse_bits,
                 "shots": shots,
                 "n_parameters": n_params,
+                "initial_point": start_point.tolist(),
+                "initial_point_source": initial_point_source,
                 "optimizer": self.optimizer,
                 "converged_early": converged_early,
                 **({"optimizer_energy": float(optimizer_energy)} if not exact else {}),

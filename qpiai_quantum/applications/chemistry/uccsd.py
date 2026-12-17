@@ -150,4 +150,11 @@ def uccsd_ansatz(
 
         param_idx += 1
 
+    # All-zero amplitudes make every excitation the identity, so the circuit
+    # prepares the Hartree-Fock state: the standard VQE starting point.
+    # VQESolver reads this template hint; binding parameters drops it.
+    metadata = dict(circuit.icr.metadata or {})
+    metadata["vqe"] = {"suggested_initial_point": [0.0] * param_idx}
+    circuit.icr.metadata = metadata
+
     return circuit

@@ -297,6 +297,11 @@ def test_matter_and_chemistry_builders_keep_their_logical_angles() -> None:
     assert count_parameters(chemistry) == 3
     values = np.array([0.1, 0.2, -0.3])
     numeric = bind_parameters(chemistry, values)
+    # The suggested VQE start describes the template, not a bound circuit.
+    assert "vqe" not in (numeric.icr.metadata or {})
+    assert bind_parameters(chemistry, None).icr.metadata["vqe"] == {
+        "suggested_initial_point": [0.0, 0.0, 0.0]
+    }
     for original, actual in zip(chemistry.icr.evolve, numeric.icr.evolve):
         if original.parameter_index is not None:
             assert actual.params == pytest.approx(

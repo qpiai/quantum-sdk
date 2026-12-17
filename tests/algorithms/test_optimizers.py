@@ -96,6 +96,32 @@ class TestOptimizers(unittest.TestCase):
         )
         self._verify_result_structure(res)
 
+    def test_iteration_limit_is_not_reported_as_success(self):
+        """Running out of iterations is not convergence; enough iterations is."""
+        runs = {
+            "gradient_descent": (gradient_descent_optimize, {"learning_rate": 0.1}),
+            "adam": (adam_optimize, {"learning_rate": 0.2}),
+            "adagrad": (adagrad_optimize, {"learning_rate": 0.5}),
+        }
+        for name, (optimize, options) in runs.items():
+            for maxiter, converged in ((2, False), (2000, True)):
+                with self.subTest(optimizer=name, maxiter=maxiter):
+                    _, _, info = optimize(
+                        objective=self.objective,
+                        gradient=self.gradient,
+                        initial_point=self.initial_point,
+                        maxiter=maxiter,
+                        **options,
+                    )
+                    self.assertIs(info["success"], converged)
+        _, _, info = spsa_optimize(
+            objective=self.objective,
+            initial_point=self.initial_point,
+            maxiter=2,
+            seed=7,
+        )
+        self.assertIs(info["success"], False)
+
     def test_adagrad(self):
         res = adagrad_optimize(
             objective=self.objective,

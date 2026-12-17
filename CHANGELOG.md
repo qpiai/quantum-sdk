@@ -8,6 +8,23 @@ they are always listed under **Breaking**.
 
 ## [Unreleased]
 
+### Changed
+
+- `VQESolver` runs Adam with `learning_rate=0.01` unless `run()` is given
+  `learning_rate`. At 0.001, each angle could move only about 0.1 rad in the
+  default 100 iterations.
+
+### Fixed
+
+- `VQESolver` starts a UCCSD ansatz at the Hartree-Fock state (all-zero
+  amplitudes) instead of random angles. The chosen start is reported in
+  `result.metadata["initial_point"]` and `["initial_point_source"]`, and an
+  automatic start is no longer stored on the solver for later runs.
+- Adam, gradient descent, Adagrad and SPSA report `success=False` when they
+  stop at `maxiter` without meeting their convergence tolerance; previously
+  `success` was always true.
+- `VQESolver` warns when its optimizer stops without converging.
+
 ### Security
 
 - tornado updated to 6.6.1 and filelock to 4.3.0.
