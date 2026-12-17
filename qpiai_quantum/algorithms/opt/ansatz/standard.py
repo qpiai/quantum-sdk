@@ -4,8 +4,23 @@ from typing import Any
 import numpy as np
 from ....circuit import Circuit
 from ....circuit.quantumregister import QuantumRegister
+from ....icr.parameter import (
+    ParameterExpression,
+    ParameterVector,
+    ParameterVectorElement,
+    legacy_vector,
+    used_parameters,
+)
 from ..qaoa_components import InitialState, Mixer, XMixer, XYMixer, append_component
-from ..parameters import count_parameters as count_parameters, parameterize
+from ..parameters import (
+    AngleAlreadySymbolicError,
+    assign_angles,
+    count_parameters as count_parameters,
+)
+
+
+class SymbolicMixerError(ValueError):
+    """Raised for a QAOA template whose mixer cannot take a symbolic beta."""
 
 
 def standard_vqe_ansatz(
@@ -27,15 +42,14 @@ def standard_vqe_ansatz(
     """
     qr = QuantumRegister(n_qubits, "q")
     circuit = Circuit(qr)
+    theta = ParameterVector("θ", 2 * n_qubits * (1 + layers))
     param_count = 0
 
     # Initial layer
     for i in range(n_qubits):
-        circuit.ry(i, 0.0)  # Parameterized by optimizer
-        parameterize(circuit, param_count)
+        circuit.ry(i, theta[param_count])
         param_count += 1
-        circuit.rz(i, 0.0)
-        parameterize(circuit, param_count)
+        circuit.rz(i, theta[param_count])
         param_count += 1
 
     # Repeated layers
@@ -57,11 +71,9 @@ def standard_vqe_ansatz(
         # Rotation layer (except last layer - optional)
         if layer < layers - 1 or True:  # Always add rotations
             for i in range(n_qubits):
-                circuit.ry(i, 0.0)
-                parameterize(circuit, param_count)
+                circuit.ry(i, theta[param_count])
                 param_count += 1
-                circuit.rz(i, 0.0)
-                parameterize(circuit, param_count)
+                circuit.rz(i, theta[param_count])
                 param_count += 1
 
     return circuit
@@ -87,20 +99,33 @@ def standard_qaoa_ansatz(
         n_qubits: Number of qubits
         hamiltonian: Problem Hamiltonian (must have get_hamiltonian_terms method)
         layers: Number of QAOA layers (p parameter)
-        mixer: ``x``, ``xy``, or a numeric mixer factory. XY uses an ordered
-            chain edge sweep; supply XYMixer(edges=...) to choose a topology.
-        parameters: Logical QAOA parameters in interleaved order
-            ``[gamma_0, beta_0, ..., gamma_(p-1), beta_(p-1)]``. When omitted,
-            zero-valued angles are used to create a circuit template.
+        mixer: ``x``, ``xy``, or a mixer factory ``(n_qubits, beta) ->
+            Circuit``. XY uses an ordered chain edge sweep; supply
+            XYMixer(edges=...) to choose a topology. A factory gets the real
+            beta for a ready circuit and the parameter ``β[layer]`` for the
+            template, so write its angles with ``+``, ``-`` and ``*`` or ``/``
+            by numbers (for example ``2 * beta + 0.5``). A factory that needs
+            other functions of beta (such as ``math.sin``) can only build
+            ready circuits.
+        parameters: QAOA values in interleaved order
+            ``[gamma_0, beta_0, ..., gamma_(p-1), beta_(p-1)]``. When given,
+            the result is a ready-to-run circuit built with those numbers.
+            When omitted, the result is the template: its angles are formulas
+            in the parameters ``γ[layer]`` and ``β[layer]``, in that
+            interleaved order, so it must be bound before it is run or
+            exported.
         initial_state: Unmeasured circuit or width-to-circuit factory.
             Defaults to a uniform superposition.
 
     Returns:
-        Parameterized QAOA circuit compatible with SDK
+        The QAOA template, or the ready circuit when ``parameters`` is given.
+
+    Raises:
+        ValueError: For a template whose mixer cannot take a symbolic beta.
 
     Note:
-        The logical parameter count is exactly ``2 * layers``. A logical gamma
-        or beta is shared by every corresponding gate in that layer.
+        The template always has exactly ``2 * layers`` parameters. A gamma or
+        beta is shared by every corresponding gate in that layer.
     """
     if not isinstance(n_qubits, int) or isinstance(n_qubits, bool) or n_qubits < 1:
         raise ValueError("n_qubits must be a positive integer")
@@ -120,24 +145,27 @@ def standard_qaoa_ansatz(
         raise TypeError("mixer must be x, xy, or a mixer factory")
 
     expected_parameter_count = 2 * layers
+    angles: list[float | ParameterExpression]
     if parameters is None:
-        resolved_parameters = [0.0] * expected_parameter_count
+        gammas = ParameterVector("γ", layers)
+        betas = ParameterVector("β", layers)
+        angles = [
+            angle for layer in range(layers) for angle in (gammas[layer], betas[layer])
+        ]
     else:
-        resolved_parameters = [float(value) for value in parameters]
-        if len(resolved_parameters) != expected_parameter_count:
+        angles = [float(value) for value in parameters]
+        if len(angles) != expected_parameter_count:
             raise ValueError(
                 f"Standard QAOA with {layers} layer(s) requires "
-                f"{expected_parameter_count} parameters, got "
-                f"{len(resolved_parameters)}"
+                f"{expected_parameter_count} parameters, got {len(angles)}"
             )
-        if not all(math.isfinite(value) for value in resolved_parameters):
+        if not all(math.isfinite(value) for value in angles):
             raise ValueError("QAOA parameters must be finite")
 
     circuit = Circuit(
         n_qubits,
         metadata={
             "qaoa": {
-                "parameter_count": expected_parameter_count,
                 "parameter_order": [
                     name
                     for layer in range(layers)
@@ -146,6 +174,12 @@ def standard_qaoa_ansatz(
             }
         },
     )
+    if parameters is None:
+        # Every gamma and beta keeps a slot, even one no gate uses (a constant
+        # cost has no gamma gates).
+        circuit.icr.parameter_order = list(angles)  # type: ignore[arg-type]
+        # Deprecated, removed in 0.11.0: use count_parameters(circuit).
+        circuit.icr.metadata["qaoa"]["parameter_count"] = expected_parameter_count
 
     if initial_state is None:
         for i in range(n_qubits):
@@ -155,15 +189,10 @@ def standard_qaoa_ansatz(
             initial_state(n_qubits) if callable(initial_state) else initial_state
         )
         if isinstance(preparation, Circuit) and count_parameters(preparation):
-            raise ValueError(
-                "initial_state must be fixed, without logical parameter annotations"
-            )
+            raise ValueError("initial_state must be fixed, without parameters")
         append_component(circuit, preparation)
-        for operation in circuit.icr.evolve:
-            if operation.parameter_index is not None:
-                raise ValueError(
-                    "initial_state must be fixed, without logical parameter annotations"
-                )
+        if used_parameters(circuit.icr.evolve):
+            raise ValueError("initial_state must be fixed, without parameters")
 
     # Get Hamiltonian terms
     if not hasattr(hamiltonian, "get_hamiltonian_terms"):
@@ -174,46 +203,58 @@ def standard_qaoa_ansatz(
 
     # QAOA layers
     for layer in range(layers):
-        gamma = resolved_parameters[2 * layer]
-        beta = resolved_parameters[2 * layer + 1]
+        gamma = angles[2 * layer]
+        beta = angles[2 * layer + 1]
 
-        # Cost Hamiltonian layer (problem-specific)
-        # Each term in the Hamiltonian gets exp(-i * gamma * term)
+        # Cost Hamiltonian layer: each term gets exp(-i * gamma * term).
         for ops, coeff in terms:
             if not ops:  # Constant term, skip
                 continue
-
-            # Apply cost layer evolution
-            first = len(circuit.icr.evolve)
             _apply_cost_evolution(circuit, ops, coeff, gamma=gamma)
-            for operation in list(circuit.icr.evolve)[first:]:
-                if operation.params:
-                    operation.parameter_index = 2 * layer
-                    operation.parameter_scale = 2.0 * float(coeff)
 
-        # Mixer Hamiltonian layer
-        # RX(theta) = exp(-i * theta * X / 2), hence theta = 2 * beta.
+        # Mixer Hamiltonian layer. The factory gets the real beta, or the
+        # parameter beta when building the template, so the angles it writes
+        # are the only record of how they depend on beta.
         first = len(circuit.icr.evolve)
-        append_component(circuit, mixer_factory(n_qubits, beta))
-        for operation in list(circuit.icr.evolve)[first:]:
-            if operation.parameter_index is not None:
-                if operation.parameter_index != 0:
-                    raise ValueError(
-                        "mixer annotations must use local beta parameter_index=0"
-                    )
-                operation.parameter_index = 2 * layer + 1
-            for argument, (
-                index,
-                scale,
-                offset,
-            ) in operation.parameter_bindings.items():
-                if index != 0:
-                    raise ValueError(
-                        "mixer annotations must use local beta parameter_index=0"
-                    )
-                operation.parameter_bindings[argument] = (2 * layer + 1, scale, offset)
+        try:
+            component = mixer_factory(n_qubits, beta)  # type: ignore[arg-type]
+        except AngleAlreadySymbolicError:
+            # A mixer written for the deprecated parameterize() marks the angles
+            # it writes; with a numeric beta its marks describe the template.
+            component = mixer_factory(n_qubits, 0.0)
+        except TypeError as error:
+            if not isinstance(beta, ParameterExpression):
+                raise
+            raise SymbolicMixerError(
+                "This mixer cannot be built with a symbolic beta, so standard QAOA "
+                "has no template for it. Write its angles with +, - and * or / by "
+                "numbers, or build a ready circuit with parameters=[...]."
+            ) from error
+        append_component(circuit, component)
+        _resolve_legacy_mixer_marks(list(circuit.icr.evolve)[first:], beta)
 
     return circuit
+
+
+def _resolve_legacy_mixer_marks(
+    operations: list[Any], beta: float | ParameterExpression
+) -> None:
+    """Replace ``θ[0]`` marks written by deprecated ``parameterize`` with beta.
+
+    Mixers written for the index-based API mark their angles with local index
+    0. A ready circuit gets the real beta; a template gets the beta parameter.
+    """
+    legacy = legacy_vector()
+    marks = [
+        parameter
+        for parameter in used_parameters(operations)
+        if isinstance(parameter, ParameterVectorElement) and parameter.vector is legacy
+    ]
+    if any(parameter.index != 0 for parameter in marks):
+        raise ValueError("mixer annotations must use local beta index 0")
+    if marks:
+        for operation in operations:
+            assign_angles(operation, {legacy[0]: beta})
 
 
 def _validate_qaoa_terms(
@@ -249,7 +290,7 @@ def _apply_cost_evolution(
     circuit: Circuit,
     ops: list[tuple[int, str]],
     coeff: float,
-    gamma: float,
+    gamma: float | ParameterExpression,
 ) -> None:
     """
     Apply cost evolution for a single Hamiltonian term.
@@ -260,7 +301,8 @@ def _apply_cost_evolution(
         circuit: Circuit to modify
         ops: list of (qubit_index, pauli_op) tuples
         coeff: Coefficient of this term
-        gamma: Shared cost angle for the current QAOA layer.
+        gamma: Shared cost angle for the current QAOA layer, a number or the
+            layer's gamma parameter.
     """
     active_ops = [(qubit, operator) for qubit, operator in ops if operator != "I"]
     if not active_ops:
@@ -271,7 +313,7 @@ def _apply_cost_evolution(
     operators = [op for _, op in active_ops]
     # RZ/RZZ(theta) implement exp(-i * theta * P / 2), while a QAOA
     # cost term is exp(-i * gamma * coeff * P).
-    rotation_angle = 2.0 * float(gamma) * float(coeff)
+    rotation_angle = 2.0 * float(coeff) * gamma
 
     # Handle different Pauli string types
     if all(op == "Z" for op in operators):

@@ -2,6 +2,7 @@ import plotly.graph_objects as go  # type: ignore[import-untyped]
 import numpy as np
 from typing import Optional
 import math
+from qpiai_quantum.icr.parameter import format_angle
 
 
 class Plotter:
@@ -692,7 +693,7 @@ class Plotter:
             # Single qubit gate
             if params:
                 self.draw_one_qubit_parametric(
-                    x, qubits[0], label, f"{params[0]:.2f}", y_offset
+                    x, qubits[0], label, format_angle(params[0]), y_offset
                 )
             else:
                 self.draw_one_qubit_non_parametric(x, qubits[0], label, y_offset)
@@ -700,7 +701,7 @@ class Plotter:
             # Two qubit gate
             if params:
                 self.draw_two_qubit_parametric(
-                    x, qubits[0], qubits[1], label, f"{params[0]:.2f}", y_offset
+                    x, qubits[0], qubits[1], label, format_angle(params[0]), y_offset
                 )
             else:
                 self.draw_two_qubit_non_parametric(

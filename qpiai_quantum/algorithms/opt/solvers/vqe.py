@@ -73,10 +73,9 @@ class VQESolver(QuantumAlgorithm):
             and the ansatz must have exactly this many qubits.
         ansatz: ``standard`` (default), ``hardware_efficient``, ``two_local``,
             or a builder ``(n_qubits) -> Circuit``. Numeric angles are fixed.
-            Mark adjustable arguments with ``qpiai_quantum.algorithms.opt.parameterize``.
-            Reused indices share optimizer values; scaling, offsets, and separate
-            arguments in multi-angle gates are supported. Old numeric placeholders
-            must be explicitly marked when migrating custom builders.
+            Write each adjustable angle with a ``Parameter`` formula, such as
+            ``circuit.ry(0, 2 * theta[0] + 0.1)``. A parameter used in several
+            gates shares one optimizer value.
         optimizer: Optimization method ('adam', 'gradient_descent', 'cobyla', 'spsa', etc.)
             Adam uses ``learning_rate=0.01`` unless ``run()`` is given
             ``learning_rate``. A ``UserWarning`` is issued when the optimizer
@@ -756,7 +755,7 @@ class VQESolver(QuantumAlgorithm):
         if source == "user":
             raise ValueError(
                 f"initial_point must contain exactly {n_params} finite values. "
-                "Numeric angles are fixed; mark adjustable arguments with parameterize()."
+                "Numeric angles are fixed; write each adjustable angle with a Parameter."
             )
         raise ValueError(
             f"The default starting point (source: {source}) is not {n_params} "

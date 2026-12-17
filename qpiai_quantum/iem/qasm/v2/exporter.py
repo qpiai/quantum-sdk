@@ -3,6 +3,11 @@
 from ..primitives import lower_operation
 from ....circuit.circuit import Circuit
 
+_BIND_HINT = (
+    "Pass the values as circuit.to_qasm(parameters=[...]), or bind them first "
+    "with qpiai_quantum.algorithms.opt.bind_parameters(circuit, values)."
+)
+
 
 class QASM2:
     # These names are defined by the minimal OpenQASM 2 qelib1.inc contract.
@@ -36,6 +41,14 @@ class QASM2:
 
     @staticmethod
     def generate(circuit: Circuit) -> str:
+        """Return ``circuit`` as OpenQASM 2 text.
+
+        OpenQASM 2 has no free parameters, so a template with unbound angles
+        is refused rather than exported with its placeholder values.
+        """
+        from ....algorithms.opt.parameters import require_bound
+
+        require_bound(circuit, "export to QASM", _BIND_HINT)
         lines = [
             "OPENQASM 2.0;",
             'include "qelib1.inc";',

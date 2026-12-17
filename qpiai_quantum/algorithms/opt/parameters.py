@@ -1,19 +1,28 @@
-"""Explicit variational angles shared by QAOA and VQE.
+"""Adjustable gate angles shared by QAOA and VQE.
 
-Numeric gate arguments are fixed. Mark only the arguments an optimizer should
-change with :func:`parameterize`. Existing single-angle ``parameter_index`` and
-``parameter_scale`` annotations express the same rule and remain supported.
+An adjustable angle is a :class:`~qpiai_quantum.circuit.Parameter` formula
+written straight into the gate, such as ``circuit.rx(0, 2 * theta + 0.5)``.
+Numeric angles are fixed. :func:`bind_parameters` fills the formulas with
+values, :func:`count_parameters` counts them, and :func:`parameterize` is the
+deprecated index-based way to turn a numeric angle into a formula.
 """
 
 import copy
 import math
-from collections.abc import Callable, Iterable, Iterator
-from typing import cast
+import warnings
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, cast
 
 import numpy as np
 
 from ...circuit import Circuit
 from ...icr.circuitoperation import CircuitOperation, OperationType
+from ...icr.parameter import (
+    Parameter,
+    ParameterExpression,
+    legacy_vector,
+    ordered_parameters,
+)
 
 
 def _index(value: int, name: str) -> int:
@@ -32,6 +41,10 @@ def _finite(value: float, name: str) -> float:
     return number
 
 
+class AngleAlreadySymbolicError(ValueError):
+    """Raised by :func:`parameterize` for an angle that is already a formula."""
+
+
 def parameterize(
     circuit: Circuit,
     parameter_index: int,
@@ -41,27 +54,39 @@ def parameterize(
     scale: float = 1.0,
     offset: float = 0.0,
 ) -> None:
-    """Mark one gate argument as ``scale * theta[parameter_index] + offset``.
+    """Deprecated: turn one numeric gate angle into ``scale * θ[index] + offset``.
 
-    By default, mark the last operation added to ``circuit``. Otherwise use its
-    zero-based ``operation_index``. ``argument_index`` selects an angle within a
-    gate with several angles. Other arguments remain fixed. Reusing a parameter
-    index shares that optimizer value across gates. Indices start at zero.
+    Pass the formula as the gate angle instead. This::
 
-    Example::
-
-        circuit.ry(0, 0.7)  # fixed preparation
-        circuit.rz(0, 0.0)
-        parameterize(circuit, 0)
         circuit.rx(0, 0.0)
-        parameterize(circuit, 0, scale=2.0)
+        parameterize(circuit, 0, scale=2)
 
-    The last two angles become theta[0] and 2 * theta[0]. Unlike the previous
-    implicit solver convention, writing 0.0 alone does not make an angle
-    adjustable. This helper changes the template in place, not its gate values.
+    becomes::
+
+        theta = ParameterVector("θ", 1)
+        circuit.rx(0, 2 * theta[0])
+
+    By default the last operation added to ``circuit`` is changed; otherwise
+    the one at zero-based ``operation_index``. ``argument_index`` selects an
+    angle within a gate with several angles. The numeric angle is replaced by
+    the formula, in the shared vector ``θ``. Reusing an index shares that
+    value across gates. Deprecated since 0.9.0; removed in 0.11.0.
+
+    Raises:
+        ValueError: If the selection is invalid or the angle is already a
+            formula.
     """
+    warnings.warn(
+        "parameterize() is deprecated since 0.9.0 and will be removed in 0.11.0; "
+        "pass a Parameter formula as the gate angle instead, for example "
+        "theta = ParameterVector('θ', n); circuit.rx(0, 2 * theta[0]).",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     parameter_index = _index(parameter_index, "parameter_index")
     argument_index = _index(argument_index, "argument_index")
+    scale = _finite(scale, "scale")
+    offset = _finite(offset, "offset")
     operations = list(circuit.icr.evolve)
     selected = (
         len(operations) - 1
@@ -70,9 +95,10 @@ def parameterize(
     )
     if not 0 <= selected < len(operations):
         raise ValueError("operation_index must identify an existing gate")
-    operation = operations[selected]
-    while getattr(operation, "base_operation", None) is not None:
-        operation = operation.base_operation
+    chain = [operations[selected]]
+    while getattr(chain[-1], "base_operation", None) is not None:
+        chain.append(chain[-1].base_operation)
+    operation = chain[-1]
     if (
         operation.operation_type != OperationType.N_QUBIT_PARAMETRIC
         or not operation.params
@@ -80,174 +106,187 @@ def parameterize(
         raise ValueError("Choose a gate with numeric angle arguments")
     if argument_index >= len(operation.params):
         raise ValueError("argument_index is outside the gate's angle arguments")
-    if operation.parameter_index is not None and argument_index == 0:
-        raise ValueError("This angle already has a parameter_index annotation")
-    if argument_index in operation.parameter_bindings:
-        raise ValueError("This angle already has a parameter binding")
-    operation.parameter_bindings[argument_index] = (
-        parameter_index,
-        _finite(scale, "scale"),
-        _finite(offset, "offset"),
+    if isinstance(operation.params[argument_index], ParameterExpression):
+        raise AngleAlreadySymbolicError("This angle is already a parameter formula")
+    operation._replace_angle(
+        argument_index, scale * legacy_vector()[parameter_index] + offset
+    )
+    # Controlled wrappers repeat their base gate's angles.
+    for wrapper in reversed(chain[:-1]):
+        wrapper.params = list(wrapper.base_operation.params or [])
+
+
+def circuit_parameters(circuit: Circuit) -> list[Parameter]:
+    """Return ``circuit``'s parameters in the order of its value list.
+
+    The order is the circuit's declared order if it has one (standard QAOA
+    declares ``[γ[0], β[0], γ[1], β[1], ...]``). Otherwise parameters come in
+    order of first appearance, and a :class:`~qpiai_quantum.circuit.ParameterVector`
+    takes the slots ``name[0]`` up to its highest used element.
+
+    Raises:
+        ValueError: If two different parameters share a name.
+    """
+    return ordered_parameters(
+        circuit.icr.evolve, getattr(circuit.icr, "parameter_order", None)
     )
 
 
-def _operations(operation: CircuitOperation) -> Iterator[CircuitOperation]:
-    """Visit semantic gate bodies, excluding cached primitive decompositions."""
-    base = getattr(operation, "base_operation", None)
-    if base is not None:
-        if operation.parameter_index is not None or operation.parameter_bindings:
-            raise ValueError(
-                "Annotate a controlled operation's base gate instead of its wrapper",
-            )
-        yield from _operations(base)
-    elif operation.operation_type == OperationType.N_QUBIT_PARAMETRIC:
-        if (
-            type(operation) is CircuitOperation
-            and getattr(operation, "order", None) is not None
-        ):
-            if operation.parameter_index is not None or operation.parameter_bindings:
-                raise ValueError(
-                    "Bind angles inside a custom composite's body, not its cached parent",
-                )
-            for child in operation.order or []:
-                yield from _operations(child)
-        else:
-            yield operation
-    elif getattr(operation, "order", None) is not None:
-        if operation.parameter_index is not None or operation.parameter_bindings:
-            raise ValueError("Bind angles inside the composite's body")
-        for child in operation.order or []:
-            yield from _operations(child)
-    elif operation.parameter_index is not None or operation.parameter_bindings:
-        raise ValueError(
-            "Parameter bindings require a gate with numeric angle arguments"
-        )
-
-
-def _bindings(operation: CircuitOperation) -> dict[int, tuple[int, float, float]]:
-    result = dict(operation.parameter_bindings)
-    if operation.parameter_index is not None:
-        if len(operation.params or []) != 1:
-            raise ValueError(
-                "Use parameterize(..., argument_index=...) for gates with several angles",
-            )
-        if 0 in result:
-            raise ValueError("An angle cannot have two parameter bindings")
-        result[0] = (operation.parameter_index, operation.parameter_scale, 0.0)
-    validated: dict[int, tuple[int, float, float]] = {}
-    for argument, binding in result.items():
-        argument = _index(argument, "argument_index")
-        if argument >= len(operation.params or []):
-            raise ValueError("A binding selects a nonexistent gate angle")
-        if not isinstance(binding, tuple | list) or len(binding) != 3:
-            raise ValueError("Each angle binding needs an index, scale, and offset")
-        index, scale, offset = binding
-        validated[argument] = (
-            _index(index, "parameter_index"),
-            _finite(scale, "scale"),
-            _finite(offset, "offset"),
-        )
-    return validated
-
-
 def count_parameters(circuit: Circuit) -> int:
-    """Count explicitly indexed optimizer values; unmarked angles are fixed.
+    """Count the values a circuit needs: one per parameter slot.
 
-    The vector spans zero through the largest declared index. Standard QAOA
-    retains its declared 2p slots even when a constant cost uses no gamma gates.
+    Numeric angles are fixed and not counted. See :func:`circuit_parameters`
+    for the order of the values.
     """
-    count = 0
-    for top in circuit.icr.evolve:
-        for operation in _operations(top):
-            for index, _, _ in _bindings(operation).values():
-                count = max(count, index + 1)
-    declared = (circuit.icr.metadata or {}).get("qaoa", {}).get("parameter_count")
-    if declared is not None:
-        declared = _index(declared, "parameter_count")
-        if count > declared:
-            raise ValueError("Gate bindings exceed the declared QAOA parameter count")
-        count = declared
-    return count
+    return len(circuit_parameters(circuit))
 
 
-def bind_parameters(circuit: Circuit, parameters: Iterable[float] | None) -> Circuit:
-    """Return an independent numeric circuit with all explicit bindings applied.
+def require_bound(circuit: Circuit, action: str, hint: str) -> None:
+    """Raise if ``circuit`` still has parameters without values.
 
-    ``None`` returns an independent template copy. A supplied vector must be
-    finite, one-dimensional, and exactly match :func:`count_parameters`.
-    Fixed angles, controls, and composite bodies are preserved. Bound gates
-    lose their template annotations so binding cannot accidentally run twice.
+    ``action`` names what was refused (for example ``"export to QASM"``) and
+    ``hint`` says how to supply the values.
     """
     count = count_parameters(circuit)
-    values: np.ndarray | None = None
-    if parameters is not None:
+    if count:
+        noun = "parameter" if count == 1 else "parameters"
+        raise ValueError(
+            f"Cannot {action}: the circuit has {count} unbound {noun}. {hint}"
+        )
+
+
+def _drop_template_metadata(metadata: dict) -> None:
+    """Remove metadata that describes a template, not a bound circuit."""
+    # Deprecated QAOA count, removed in 0.11.0 with the index-based marks.
+    metadata.get("qaoa", {}).pop("parameter_count", None)
+    # A suggested starting point only applies to the unbound template.
+    vqe_metadata = metadata.get("vqe", {})
+    vqe_metadata.pop("suggested_initial_point", None)
+    if "vqe" in metadata and not vqe_metadata:
+        del metadata["vqe"]
+
+
+def assign_angles(
+    operation: CircuitOperation,
+    values: Mapping[Parameter, float | ParameterExpression],
+) -> None:
+    """Substitute ``values`` into every angle of ``operation``, in place.
+
+    Controlled wrappers take their base gate's new angles, and built-in
+    composites (such as RZZ) rebuild their cached body.
+    """
+    base = getattr(operation, "base_operation", None)
+    if base is not None:
+        assign_angles(base, values)
+        operation.params = copy.copy(base.params)
+        return
+    angles = [
+        value.subs(values) if isinstance(value, ParameterExpression) else value
+        for value in operation.params or []
+    ]
+    order = getattr(operation, "order", None)
+    if order is not None:
+        if (
+            angles != list(operation.params or [])
+            and type(operation) is not CircuitOperation
+        ):
+            try:
+                constructor = cast(Callable[..., CircuitOperation], type(operation))
+                rebuilt = constructor(*operation.qubits, *angles)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "Cannot rebuild this parameterized composite; bind its body gates instead"
+                )
+            operation.order = rebuilt.order
+        else:
+            for child in order:
+                assign_angles(child, values)
+    if operation.params is not None:
+        operation.params = angles
+
+
+def bind_parameters(
+    circuit: Circuit,
+    parameters: Iterable[float] | Mapping[Any, float] | None,
+    *,
+    inplace: bool = False,
+) -> Circuit:
+    """Fill a circuit's parameters with values.
+
+    ``parameters`` is either a vector with exactly one finite value per slot,
+    in the order of :func:`circuit_parameters`, or a mapping from parameters
+    (or their names) to values. A mapping may leave some parameters out; they
+    stay symbolic, so the result is a smaller template. Numeric angles,
+    controls and composite bodies are kept.
+
+    By default the circuit is left unchanged and a new one is returned;
+    ``None`` returns an independent copy. With ``inplace=True`` the angles are
+    filled into ``circuit`` itself, which is returned, and nothing is copied.
+    Use that only for a circuit no other code still needs as a template.
+
+    Args:
+        circuit: The template to bind.
+        parameters: A value vector, a ``{parameter or name: value}`` mapping,
+            or ``None``.
+        inplace: Fill ``circuit`` itself instead of a copy.
+
+    Returns:
+        The bound circuit: a new one, or ``circuit`` when ``inplace`` is true.
+    """
+    order = circuit_parameters(circuit)
+    values: dict[Parameter, float] | None = None
+    if isinstance(parameters, Mapping):
+        by_name = {parameter.name: parameter for parameter in order}
+        values = {}
+        for key, value in parameters.items():
+            parameter = by_name.get(key) if isinstance(key, str) else key
+            if not isinstance(parameter, Parameter) or parameter not in set(order):
+                name = key if isinstance(key, str) else str(key)
+                raise ValueError(f"The circuit has no parameter named {name!r}")
+            values[parameter] = _finite(value, f"The value for {parameter.name!r}")
+    elif parameters is not None:
         try:
-            values = np.asarray(list(parameters), dtype=float)
+            vector = np.asarray(list(parameters), dtype=float)
         except (TypeError, ValueError, OverflowError):
             raise ValueError(
                 "Supply a one-dimensional vector of finite parameter values"
             )
-        if values.ndim != 1 or len(values) != count or not np.all(np.isfinite(values)):
+        if (
+            vector.ndim != 1
+            or len(vector) != len(order)
+            or not np.all(np.isfinite(vector))
+        ):
             raise ValueError(
-                f"Ansatz requires exactly {count} finite parameter values. Numeric angles are fixed; mark adjustable arguments with parameterize().",
+                f"Ansatz requires exactly {len(order)} finite parameter values. "
+                "Numeric angles are fixed; write each adjustable angle with a Parameter."
             )
+        values = {parameter: float(value) for parameter, value in zip(order, vector)}
 
-    def bind(operation: CircuitOperation) -> CircuitOperation:
-        result = copy.deepcopy(operation)
-        base = getattr(operation, "base_operation", None)
-        if base is not None:
-            result.base_operation = bind(base)
-            result.params = copy.deepcopy(result.base_operation.params)
-        elif operation.operation_type == OperationType.N_QUBIT_PARAMETRIC:
-            if (
-                type(operation) is CircuitOperation
-                and getattr(operation, "order", None) is not None
-            ):
-                result.order = [bind(child) for child in operation.order or []]
-                return result
-            bindings = _bindings(operation)
-            if bindings and values is not None:
-                angles = list(operation.params or [])
-                for argument, (index, scale, offset) in bindings.items():
-                    angles[argument] = _finite(
-                        scale * float(values[index]) + offset, "bound angle"
-                    )
-                # A cached decomposition may contain the original angles. Rebuild
-                # known concrete gates through their constructor, never edit only
-                # the parent's params and leave the executed body stale.
-                if getattr(operation, "order", None) is not None:
-                    if type(operation) is CircuitOperation:
-                        raise ValueError(
-                            "Bind angles inside a custom composite's body, not its cached parent",
-                        )
-                    try:
-                        constructor = cast(
-                            Callable[..., CircuitOperation], type(operation)
-                        )
-                        rebuilt = constructor(*operation.qubits, *angles)
-                    except (TypeError, ValueError):
-                        raise ValueError(
-                            "Cannot rebuild this parameterized composite; bind its body gates instead",
-                        )
-                    result.order = rebuilt.order
-                result.params = angles
-                result.parameter_index = None
-                result.parameter_scale = 1.0
-                result.parameter_bindings = {}
-        elif getattr(operation, "order", None) is not None:
-            result.order = [bind(child) for child in operation.order or []]
+    declared = getattr(circuit.icr, "parameter_order", None)
+    remaining = (
+        None
+        if declared is None
+        else [p for p in declared if values is None or p not in values]
+    )
+
+    def finish(result: Circuit) -> Circuit:
+        result.icr.parameter_order = remaining or None
+        if values is not None and result.icr.metadata and not count_parameters(result):
+            _drop_template_metadata(result.icr.metadata)
         return result
 
+    if inplace:
+        if values is None:
+            return circuit
+        for operation in circuit.icr.evolve:
+            assign_angles(operation, values)
+        return finish(circuit)
+
     metadata = copy.deepcopy(circuit.icr.metadata or {})
-    if values is not None:
-        # QAOA's logical slot declaration describes a template, not a bound circuit.
-        metadata.get("qaoa", {}).pop("parameter_count", None)
-        # A suggested starting point only applies to the unbound template.
-        vqe_metadata = metadata.get("vqe", {})
-        vqe_metadata.pop("suggested_initial_point", None)
-        if "vqe" in metadata and not vqe_metadata:
-            del metadata["vqe"]
-    result = Circuit(circuit.num_qubits, metadata=metadata)
+    result = Circuit(circuit.num_qubits, name=circuit.name, metadata=metadata)
     for operation in circuit.icr.evolve:
-        result.add_operation(bind(operation))
-    return result
+        bound = copy.deepcopy(operation)
+        if values is not None:
+            assign_angles(bound, values)
+        result.add_operation(bound)
+    return finish(result)

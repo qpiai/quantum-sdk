@@ -1,8 +1,10 @@
 import time
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from ..icr.circuitoperation import CircuitOperation, OperationType
 from ..icr.icr import IntermediateCircuitRepresentation
+from ..icr.parameter import AngleValue, Parameter
 from .classicalregister import ClassicalRegister
 from .exceptions import CircuitError
 from .quantumregister import QuantumRegister
@@ -358,9 +360,25 @@ class Circuit:
 
         return inv_circuit
 
+    @property
+    def parameters(self) -> list[Parameter]:
+        """The circuit's parameters, in the order of its value list.
+
+        ``bind_parameters(circuit, values)``, ``run(parameters=values)`` and
+        ``to_qasm(parameters=values)`` read a value vector in this order.
+        Numeric angles are fixed and not listed.
+        """
+        from ..algorithms.opt.parameters import circuit_parameters
+
+        return circuit_parameters(self)
+
     def to_json(self) -> dict:
         """
         Returns the JSON representation of the circuit.
+
+        An angle that is a parameter formula is written as
+        ``{"terms": {name: coefficient}, "constant": number}``, and a circuit
+        with parameters gets a ``"parameters"`` list of names in value order.
 
         Returns:
             dict: The JSON representation of the circuit.
@@ -541,7 +559,7 @@ class Circuit:
         self.SX(qubit)  # type: ignore
 
     # Single-qubit parametric gates
-    def rx(self, qubit: int, theta: float):
+    def rx(self, qubit: int, theta: AngleValue):
         """
         Apply a rotation around X-axis to the specified qubit.
 
@@ -552,7 +570,7 @@ class Circuit:
         self._validate_qubit(qubit)
         self.RX(qubit, theta)  # type: ignore
 
-    def ry(self, qubit: int, theta: float):
+    def ry(self, qubit: int, theta: AngleValue):
         """
         Apply a rotation around Y-axis to the specified qubit.
 
@@ -563,7 +581,7 @@ class Circuit:
         self._validate_qubit(qubit)
         self.RY(qubit, theta)  # type: ignore
 
-    def rz(self, qubit: int, theta: float):
+    def rz(self, qubit: int, theta: AngleValue):
         """
         Apply a rotation around Z-axis to the specified qubit.
 
@@ -574,7 +592,7 @@ class Circuit:
         self._validate_qubit(qubit)
         self.RZ(qubit, theta)  # type: ignore
 
-    def p(self, qubit: int, theta: float):
+    def p(self, qubit: int, theta: AngleValue):
         """
         Apply a phase rotation to the specified qubit.
 
@@ -664,7 +682,7 @@ class Circuit:
         self._validate_qubit(qubit2)
         self.ISWAPDG(qubit1, qubit2)  # type: ignore
 
-    def cp(self, control_qubit: int, target_qubit: int, theta: float):
+    def cp(self, control_qubit: int, target_qubit: int, theta: AngleValue):
         """
         Apply a controlled phase rotation with the specified control and target qubits.
 
@@ -678,7 +696,7 @@ class Circuit:
         self._validate_qubit(target_qubit)
         self.CP(control_qubit, target_qubit, theta)  # type: ignore
 
-    def rzz(self, qubit1: int, qubit2: int, theta: float):
+    def rzz(self, qubit1: int, qubit2: int, theta: AngleValue):
         """
         Apply an RZZ gate (two-qubit rotation around ZZ) between the specified qubits.
 
@@ -692,7 +710,7 @@ class Circuit:
         self._validate_qubit(qubit2)
         self.RZZ(qubit1, qubit2, theta)  # type: ignore
 
-    def rxx(self, qubit1: int, qubit2: int, theta: float):
+    def rxx(self, qubit1: int, qubit2: int, theta: AngleValue):
         """
         Apply an RXX gate (two-qubit rotation around XX) between the specified qubits.
 
@@ -706,7 +724,7 @@ class Circuit:
         self._validate_qubit(qubit2)
         self.RXX(qubit1, qubit2, theta)  # type: ignore
 
-    def ryy(self, qubit1: int, qubit2: int, theta: float):
+    def ryy(self, qubit1: int, qubit2: int, theta: AngleValue):
         """
         Apply an RYY gate (two-qubit rotation around YY) between the specified qubits.
 
@@ -720,7 +738,7 @@ class Circuit:
         self._validate_qubit(qubit2)
         self.RYY(qubit1, qubit2, theta)  # type: ignore
 
-    def crx(self, control_qubit: int, target_qubit: int, theta: float):
+    def crx(self, control_qubit: int, target_qubit: int, theta: AngleValue):
         """
         Apply a controlled RX gate.
 
@@ -734,7 +752,7 @@ class Circuit:
         self._validate_qubit(target_qubit)
         self.CRX(control_qubit, target_qubit, theta)  # type: ignore
 
-    def cry(self, control_qubit: int, target_qubit: int, theta: float):
+    def cry(self, control_qubit: int, target_qubit: int, theta: AngleValue):
         """
         Apply a controlled RY gate.
 
@@ -748,7 +766,7 @@ class Circuit:
         self._validate_qubit(target_qubit)
         self.CRY(control_qubit, target_qubit, theta)  # type: ignore
 
-    def crz(self, control_qubit: int, target_qubit: int, theta: float):
+    def crz(self, control_qubit: int, target_qubit: int, theta: AngleValue):
         """
         Apply a controlled RZ gate.
 
@@ -766,10 +784,10 @@ class Circuit:
         self,
         control_qubit: int,
         target_qubit: int,
-        theta: float,
-        phi: float,
-        lam: float,
-        gamma: float,
+        theta: AngleValue,
+        phi: AngleValue,
+        lam: AngleValue,
+        gamma: AngleValue,
     ) -> None:
         """
         Apply a controlled U gate with four parameters.
@@ -858,7 +876,7 @@ class Circuit:
         self._validate_qubit(qubit2)
         self.DCX(qubit1, qubit2)  # type: ignore
 
-    def u(self, qubit: int, theta: float, phi: float, lam: float):
+    def u(self, qubit: int, theta: AngleValue, phi: AngleValue, lam: AngleValue):
         """
         Apply a single-qubit unitary gate specified by three Euler angles.
 
@@ -876,7 +894,7 @@ class Circuit:
         self._validate_qubit(qubit)
         self.U(qubit, theta, phi, lam)  # type: ignore
 
-    def u2(self, qubit: int, phi: float, lam: float) -> None:
+    def u2(self, qubit: int, phi: AngleValue, lam: AngleValue) -> None:
         """
         Apply a U2(φ, λ) gate to the specified qubit.
 
@@ -1004,10 +1022,33 @@ class Circuit:
     def remove_operation(self, upto: int = 1):
         self.icr._remove_operation(upto)
 
-    def to_qasm(self):
+    def to_qasm(
+        self,
+        parameters: Iterable[float] | Mapping[Any, float] | None = None,
+    ) -> str:
+        """Return the circuit as OpenQASM 2 text.
+
+        OpenQASM 2 has no free parameters. A template with parameters (such
+        as ``uccsd_ansatz``) must receive their values here, in the order of
+        :attr:`parameters` or as a ``{parameter: value}`` mapping, or be
+        bound first with :func:`qpiai_quantum.algorithms.opt.bind_parameters`.
+        Exporting it unbound raises ``ValueError``.
+
+        Args:
+            parameters: A value for every parameter: a vector of exactly
+                ``len(circuit.parameters)`` finite numbers, or a mapping.
+
+        Returns:
+            The OpenQASM 2 program.
+        """
         from qpiai_quantum.iem.qasm.v2.exporter import QASM2
 
-        return QASM2.generate(self)
+        circuit = self
+        if parameters is not None:
+            from ..algorithms.opt.parameters import bind_parameters
+
+            circuit = bind_parameters(self, parameters)
+        return QASM2.generate(circuit)
 
     def draw(
         self,
@@ -1078,6 +1119,7 @@ class Circuit:
         need_density_matrix: bool | None = None,
         device_name: str = "QpiAI-QSV-Simulator",
         reverse_bits: bool = False,
+        parameters: Iterable[float] | Mapping[Any, float] | None = None,
         **kwargs,
     ) -> Union["JobResult", "BaseQuantumResult"]:
         """Execute the circuit with backend-aware result defaults.
@@ -1087,16 +1129,30 @@ class Circuit:
         QDM backends, and both statevector and density matrix on QTN). Explicit
         boolean values take precedence, and requesting a result the device cannot
         return raises ``ValueError``.
+
+        A template with parameters (such as ``uccsd_ansatz``) runs only with
+        values for them: pass ``parameters`` (a vector in the order of
+        :attr:`parameters`, or a ``{parameter: value}`` mapping) or bind them
+        first with :func:`qpiai_quantum.algorithms.opt.bind_parameters`. An
+        unbound template raises ``ValueError`` on every device.
         """
         if "execution_kind" in kwargs or "result_transport" in kwargs:
             raise TypeError(
                 "execution_kind and result_transport are not supported by this SDK"
             )
+        from ..algorithms.opt.parameters import bind_parameters, require_bound
         from ..jobmanager import ExecutionEngine
         from ..jobmanager.backend import resolve_execution_request
 
         if "backend" in kwargs:
             raise TypeError("backend is no longer supported. Pass device_name instead.")
+        circuit = self if parameters is None else bind_parameters(self, parameters)
+        require_bound(
+            circuit,
+            "run the circuit",
+            "Pass the values as run(parameters=[...]), or bind them first with "
+            "qpiai_quantum.algorithms.opt.bind_parameters(circuit, values).",
+        )
         request = resolve_execution_request(
             device_name,
             method=kwargs.pop("method", None),
@@ -1116,7 +1172,7 @@ class Circuit:
                     "Authentication required. Call QpiAIQuantumAuth.login(api_key) first."
                 )
             simulator = StatevectorSimulator()
-            result = simulator.run(self, shots=shots, name=experiment_name)
+            result = simulator.run(circuit, shots=shots, name=experiment_name)
             if reverse_bits and result.counts:
                 result.counts = {
                     bitstring[::-1]: count for bitstring, count in result.counts.items()
@@ -1132,7 +1188,7 @@ class Circuit:
             circuit_name = f"{self.name}_{int(time.time())}_{uuid.uuid4().hex[:8]}"
         device_name = kwargs.pop("device_name", device_name)
         job_result = ExecutionEngine.execute_circuit(
-            circuit=self,
+            circuit=circuit,
             shots=shots,
             need_density_matrix=need_density_matrix,
             need_statevector=need_statevector,

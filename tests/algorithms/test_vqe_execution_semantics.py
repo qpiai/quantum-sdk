@@ -11,7 +11,7 @@ import pytest
 
 from qpiai_quantum.algorithms.opt.solvers.vqe import VQESolver
 from qpiai_quantum.circuit import Circuit
-from qpiai_quantum.algorithms.opt import parameterize
+from qpiai_quantum.circuit import Parameter, ParameterVector
 
 pytestmark = pytest.mark.usefixtures("backend_devices")
 
@@ -130,8 +130,7 @@ def test_list_initial_point_returns_parameters_when_initial_is_best(
 ) -> None:
     ansatz = Circuit(1)
     if initial_point:
-        ansatz.ry(0, 0.0)
-        parameterize(ansatz, 0)
+        ansatz.ry(0, Parameter("θ"))
     else:
         ansatz.x(0)
     solver = VQESolver(
@@ -171,8 +170,7 @@ def test_integer_initial_parameters_do_not_truncate_adam_gradients(
     dtype: type[float] | type[int],
 ) -> None:
     ansatz = Circuit(1)
-    ansatz.ry(0, 0.0)
-    parameterize(ansatz, 0)
+    ansatz.ry(0, Parameter("θ"))
     solver = VQESolver(
         n_qubits=1,
         ansatz=lambda _: ansatz,
@@ -242,9 +240,9 @@ def run_once(
 
 def ry_template(n_parameters: int) -> Circuit:
     circuit = Circuit(1)
+    theta = ParameterVector("θ", n_parameters)
     for index in range(n_parameters):
-        circuit.ry(0, 0.1)
-        parameterize(circuit, index)
+        circuit.ry(0, theta[index])
     return circuit
 
 

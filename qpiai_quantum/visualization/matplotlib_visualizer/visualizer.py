@@ -6,6 +6,7 @@ from typing import Any
 import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
+from qpiai_quantum.icr.parameter import format_angle
 
 DEFAULT_FOLD = 16
 """Layout units per row before a circuit drawing wraps."""
@@ -165,7 +166,7 @@ class MatplotlibVisualizer:
                         calc_step = Plotter.operation_column_width_for_label(
                             gate_label,
                             use_mathtext=use_mathtext,
-                            parameter=f"{params[0]:.2f}",
+                            parameter=format_angle(params[0]),
                         )
                         step = max(step, calc_step)
                     else:

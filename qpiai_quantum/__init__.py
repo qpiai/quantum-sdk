@@ -27,7 +27,14 @@ __description__ = (
 # Core imports
 # ============================================================================
 from .authentication import QpiAIQuantumAuth
-from .circuit import Circuit, ClassicalRegister, QuantumRegister
+from .circuit import (
+    Circuit,
+    ClassicalRegister,
+    Parameter,
+    ParameterExpression,
+    ParameterVector,
+    QuantumRegister,
+)
 from .exceptions import BaseError
 from .jobmanager import JobManager, JobResult
 
@@ -68,6 +75,9 @@ __all__ = [
     "Circuit",
     "ClassicalRegister",
     "QuantumRegister",
+    "Parameter",
+    "ParameterExpression",
+    "ParameterVector",
     "JobManager",
     "JobResult",
     "QpiAIQuantumAuth",

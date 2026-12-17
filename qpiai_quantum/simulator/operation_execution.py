@@ -63,7 +63,8 @@ def apply_operation(
         qubits = qubits[-1:]
         matrix = X
     else:
-        _, matrix = gate_spec(name, operation.params or [], num_qubits=len(qubits))
+        angles = [float(angle) for angle in operation.params or []]
+        _, matrix = gate_spec(name, angles, num_qubits=len(qubits))
     if matrix.shape != (2 ** len(qubits), 2 ** len(qubits)):
         raise ValueError("Gate qubit count does not match its matrix dimension")
     if not controls:

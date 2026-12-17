@@ -9,6 +9,7 @@ from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.figure import Figure
 from matplotlib.cbook import is_math_text
 from matplotlib.font_manager import FontProperties
+from qpiai_quantum.icr.parameter import format_angle
 
 
 class Plotter:
@@ -644,14 +645,16 @@ class Plotter:
         if len(qubits) == 1:
             # Single qubit gate
             if params:
-                self.draw_one_qubit_parametric(x, qubits[0], label, f"{params[0]:.2f}")
+                self.draw_one_qubit_parametric(
+                    x, qubits[0], label, format_angle(params[0])
+                )
             else:
                 self.draw_one_qubit_non_parametric(x, qubits[0], label)
         elif len(qubits) == 2:
             # Two qubit gate
             if params:
                 self.draw_two_qubit_parametric(
-                    x, qubits[0], qubits[1], label, f"{params[0]:.2f}"
+                    x, qubits[0], qubits[1], label, format_angle(params[0])
                 )
             else:
                 self.draw_two_qubit_non_parametric(x, qubits[0], qubits[1], label)

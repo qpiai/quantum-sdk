@@ -353,13 +353,12 @@ def test_gradient_matches_custom_and_hardware_ansatz_derivatives(ansatz: str) ->
     problem, _ = weighted_problem(2)
 
     def custom(n_qubits: int, layers: int) -> Circuit:
-        from qpiai_quantum.algorithms.opt import parameterize
+        from qpiai_quantum.circuit import ParameterVector
 
         circuit = Circuit(n_qubits)
-        circuit.ry(0, 0.0)
-        parameterize(circuit, 0)
-        circuit.rx(1, 0.0)
-        parameterize(circuit, 1)
+        theta = ParameterVector("θ", 2)
+        circuit.ry(0, theta[0])
+        circuit.rx(1, theta[1])
         circuit.cx(0, 1)
         return circuit
 

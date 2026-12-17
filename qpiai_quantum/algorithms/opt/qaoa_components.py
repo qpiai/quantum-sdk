@@ -1,8 +1,10 @@
 """Composable QAOA states, mixers, and sampled energy objectives.
 
-Mixer factories receive ``(n_qubits, beta)`` and return a numeric circuit.
-Built-in mixers carry affine gate annotations for gate-wise differentiation.
-User-defined mixers support finite differences, SPSA, and gradient callbacks.
+Mixer factories receive ``(n_qubits, beta)`` and return a circuit. ``beta`` is
+a number for a ready circuit and the layer's ``β`` parameter for a template, so
+angles written as linear formulas of beta (``2 * beta + 0.5``) are recorded
+exactly. Gate-wise differentiation works for any mixer whose template can be
+built this way from supported rotations.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -14,12 +16,13 @@ import numpy as np
 
 from ...circuit import Circuit
 from ...icr.circuitoperation import CircuitOperation, OperationType
+from ...icr.parameter import AngleValue
 
 
 class Mixer(Protocol):
-    """Build one mixer layer at a numeric shared beta angle."""
+    """Build one mixer layer for a shared beta: a number or a parameter."""
 
-    def __call__(self, n_qubits: int, beta: float, /) -> Circuit:
+    def __call__(self, n_qubits: int, beta: AngleValue, /) -> Circuit:
         """Return a unitary circuit on exactly ``n_qubits`` wires."""
         ...
 
@@ -48,12 +51,6 @@ def append_component(target: Circuit, component: Circuit) -> None:
         target.add_operation(deepcopy(operation))
 
 
-def _mark_last(circuit: Circuit, scale: float) -> None:
-    operation = list(circuit.icr.evolve)[-1]
-    operation.parameter_index = 0
-    operation.parameter_scale = scale
-
-
 @dataclass(frozen=True)
 class BasisState:
     """Prepare a basis bitstring, with qubit zero at its rightmost position."""
@@ -79,12 +76,11 @@ class BasisState:
 class XMixer:
     """Transverse-field evolution exp(-i beta sum(X))."""
 
-    def __call__(self, n_qubits: int, beta: float) -> Circuit:
+    def __call__(self, n_qubits: int, beta: AngleValue) -> Circuit:
         """Build the commuting single-qubit X rotations."""
         circuit = Circuit(n_qubits)
         for index in range(n_qubits):
             circuit.rx(index, 2.0 * beta)
-            _mark_last(circuit, 2.0)
         return circuit
 
 
@@ -99,7 +95,7 @@ class XYMixer:
 
     edges: tuple[tuple[int, int], ...] | None = None
 
-    def __call__(self, n_qubits: int, beta: float) -> Circuit:
+    def __call__(self, n_qubits: int, beta: AngleValue) -> Circuit:
         """Build excitation-preserving exchanges in the supplied edge order."""
         edges = (
             self.edges
@@ -124,9 +120,7 @@ class XYMixer:
                 raise ValueError("XY edges must be unique")
             seen.add(edge)
             circuit.rxx(left, right, beta)
-            _mark_last(circuit, 1.0)
             circuit.ryy(left, right, beta)
-            _mark_last(circuit, 1.0)
         return circuit
 
 
@@ -172,13 +166,12 @@ class WarmStart:
             circuit.ry(index, float(angle))
         return circuit
 
-    def mixer(self, n_qubits: int, beta: float) -> Circuit:
+    def mixer(self, n_qubits: int, beta: AngleValue) -> Circuit:
         """Evolve under sum(RY(theta) Z RY(-theta)), matching the X convention."""
         circuit = Circuit(n_qubits)
         for index, angle in enumerate(self._angles(n_qubits)):
             circuit.ry(index, -float(angle))
             circuit.rz(index, 2.0 * beta)
-            _mark_last(circuit, 2.0)
             circuit.ry(index, float(angle))
         return circuit
 

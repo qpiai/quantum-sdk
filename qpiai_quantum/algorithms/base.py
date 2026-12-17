@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from typing import Optional, Any
 import time
 from qpiai_quantum.circuit import Circuit
@@ -143,18 +144,23 @@ class QuantumAlgorithm(ABC):
         plt.tight_layout()
         plt.show()
 
-    def to_qasm(self):
+    def to_qasm(self, parameters: Iterable[float] | None = None) -> str:
         """
         Convert the algorithm's circuit to OpenQASM representation.
 
+        Args:
+            parameters: Values for the circuit's adjustable angles, if it has
+                any; see :meth:`Circuit.to_qasm`.
+
         Returns:
-            str | list[str]: The OpenQASM representation of the circuit
+            str: The OpenQASM representation of the circuit
         """
         if self.circuit is None:
             raise ValueError(
                 f"Circuit not built. Call build_circuit() first for {self.name}"
             )
-        return self.circuit.to_qasm()
+
+        return self.circuit.to_qasm(parameters)
 
     def get_info(self) -> dict[str, Any]:
         return {

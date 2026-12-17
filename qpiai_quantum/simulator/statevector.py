@@ -179,7 +179,15 @@ class StatevectorSimulator(BaseSimulator):
             matrix when intermediate measurement/reset produces a mixture.
             Terminal measurements preserve the state immediately before them.
         """
+        from ..algorithms.opt.parameters import require_bound
+
         start_time = time.perf_counter()
+        require_bound(
+            circuit,
+            "simulate the circuit",
+            "Bind them first with "
+            "qpiai_quantum.algorithms.opt.bind_parameters(circuit, values).",
+        )
 
         n_qubits = circuit.num_qubits
         n_cbits = circuit.num_clbits

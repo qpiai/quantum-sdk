@@ -1,24 +1,23 @@
 from __future__ import annotations
 from qpiai_quantum.circuit import Circuit
-from qpiai_quantum.algorithms.opt.parameters import parameterize
-from qpiai_quantum.icr.circuitoperation import OperationType
+from qpiai_quantum.icr.parameter import Parameter, ParameterVector
 from .lattices import Lattice
 
 
-def _add_pauli_xx_rotation(circuit: Circuit, u: int, v: int):
+def _add_pauli_xx_rotation(circuit: Circuit, u: int, v: int, theta: Parameter) -> None:
     """Apply e^(-i * theta * X_u X_v) using parameterized Rz."""
     circuit.h(u)
     circuit.h(v)
     circuit.cx(u, v)
 
-    circuit.rz(v, 0.0)
+    circuit.rz(v, theta)
 
     circuit.cx(u, v)
     circuit.h(u)
     circuit.h(v)
 
 
-def _add_pauli_yy_rotation(circuit: Circuit, u: int, v: int):
+def _add_pauli_yy_rotation(circuit: Circuit, u: int, v: int, theta: Parameter) -> None:
     """Apply e^(-i * theta * Y_u Y_v) using parameterized Rz."""
     circuit.sdg(u)
     circuit.sdg(v)
@@ -26,7 +25,7 @@ def _add_pauli_yy_rotation(circuit: Circuit, u: int, v: int):
     circuit.h(v)
     circuit.cx(u, v)
 
-    circuit.rz(v, 0.0)
+    circuit.rz(v, theta)
 
     circuit.cx(u, v)
     circuit.h(u)
@@ -35,11 +34,11 @@ def _add_pauli_yy_rotation(circuit: Circuit, u: int, v: int):
     circuit.s(v)
 
 
-def _add_pauli_zz_rotation(circuit: Circuit, u: int, v: int):
+def _add_pauli_zz_rotation(circuit: Circuit, u: int, v: int, theta: Parameter) -> None:
     """Apply e^(-i * theta * Z_u Z_v) using parameterized Rz."""
     circuit.cx(u, v)
 
-    circuit.rz(v, 0.0)
+    circuit.rz(v, theta)
 
     circuit.cx(u, v)
 
@@ -67,24 +66,22 @@ def heisenberg_hva_ansatz(lattice: Lattice, layers: int = 1) -> Circuit:
     for i in range(n_qubits):
         circuit.h(i)
 
+    # Every RZ below is its own adjustable HVA angle.
+    theta = ParameterVector("θ", 3 * layers * len(edges))
+    index = 0
     for _ in range(layers):
         # 1. XX rotations on all edges
         for u, v in edges:
-            _add_pauli_xx_rotation(circuit, u, v)
+            _add_pauli_xx_rotation(circuit, u, v, theta[index])
+            index += 1
 
         # 2. YY rotations on all edges
         for u, v in edges:
-            _add_pauli_yy_rotation(circuit, u, v)
+            _add_pauli_yy_rotation(circuit, u, v, theta[index])
+            index += 1
 
         # 3. ZZ rotations on all edges
         for u, v in edges:
-            _add_pauli_zz_rotation(circuit, u, v)
-
-    # Every RZ introduced above is an adjustable HVA angle. Declare this
-    # explicitly; numeric placeholders alone are fixed in the solver API.
-    parameter_index = 0
-    for operation_index, operation in enumerate(circuit.icr.evolve):
-        if operation.operation_type == OperationType.N_QUBIT_PARAMETRIC:
-            parameterize(circuit, parameter_index, operation_index=operation_index)
-            parameter_index += 1
+            _add_pauli_zz_rotation(circuit, u, v, theta[index])
+            index += 1
     return circuit

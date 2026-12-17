@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from qpiai_quantum.circuit import Circuit
-from qpiai_quantum.algorithms.opt.parameters import parameterize
+from qpiai_quantum.icr.parameter import Parameter, ParameterVector
 from .mappers import FermionOperator, jordan_wigner, bravyi_kitaev
 
 
@@ -9,11 +9,11 @@ def _add_parameterized_pauli_rotation(
     circuit: Circuit,
     pauli_string: list[tuple[int, str]],
     coeff_imag: float,
-    param_idx: int,
+    theta: Parameter,
 ) -> None:
     """
     Append an exponential Pauli rotation circuit e^(i * theta * coeff_imag * P) to the circuit,
-    parameterized by parameter index param_idx.
+    with the excitation amplitude ``theta``.
     """
     # Filter out identity terms
     active_ops = [term for term in pauli_string if term[1] != "I"]
@@ -40,9 +40,8 @@ def _add_parameterized_pauli_rotation(
     # 3. Parameterized rotation. For an anti-Hermitian excitation term
     # i*c*P, exp(theta*i*c*P) is implemented by Rz(-2*c*theta) after the
     # basis change and parity computation. All Pauli rotations belonging to
-    # one excitation share the same logical parameter index.
-    circuit.rz(target_qubit, 0.0)
-    parameterize(circuit, param_idx, scale=-2.0 * coeff_imag)
+    # one excitation share the same parameter.
+    circuit.rz(target_qubit, -2.0 * coeff_imag * theta)
 
     # 4. Uncompute CNOT chain
     for idx in reversed(range(len(qubits) - 1)):
@@ -101,6 +100,7 @@ def uccsd_ansatz(
                         doubles.append((i, j, a, b))
 
     # Total parameters/excitations
+    theta = ParameterVector("θ", len(singles) + len(doubles))
     param_idx = 0
 
     # 4. Compile Single Excitations
@@ -117,7 +117,9 @@ def uccsd_ansatz(
 
         # Append Pauli rotations for this single excitation parameter
         for pauli_str, coeff in pauli_list:
-            _add_parameterized_pauli_rotation(circuit, pauli_str, coeff, param_idx)
+            _add_parameterized_pauli_rotation(
+                circuit, pauli_str, coeff, theta[param_idx]
+            )
 
         param_idx += 1
 
@@ -138,7 +140,9 @@ def uccsd_ansatz(
             pauli_list = jordan_wigner(ferm_op)
 
         for pauli_str, coeff in pauli_list:
-            _add_parameterized_pauli_rotation(circuit, pauli_str, coeff, param_idx)
+            _add_parameterized_pauli_rotation(
+                circuit, pauli_str, coeff, theta[param_idx]
+            )
 
         param_idx += 1
 

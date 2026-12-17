@@ -11,9 +11,13 @@ from scipy.linalg import expm
 
 from qpiai_quantum.algorithms.opt import BasisState, CVaR, WarmStart, XMixer, XYMixer
 from qpiai_quantum.algorithms.opt.qaoa_components import Aggregation
-from qpiai_quantum.algorithms.opt.differentiation import CircuitObjective
+from qpiai_quantum.algorithms.opt import bind_parameters, parameterize
+from qpiai_quantum.algorithms.opt.differentiation import (
+    CircuitObjective,
+    parameter_shift,
+)
 from qpiai_quantum.algorithms.opt.solvers.qaoa import QAOASolver
-from qpiai_quantum.circuit import Circuit
+from qpiai_quantum.circuit import Circuit, Parameter, ParameterVector
 from qpiai_quantum.simulator.statevector import StatevectorSimulator
 
 
@@ -142,7 +146,7 @@ def test_custom_components_are_independent_and_not_mutated() -> None:
     preparation = Circuit(3)
     preparation.x(2)
 
-    def mixer(width: int, beta: float) -> Circuit:
+    def mixer(width: int, beta: Any) -> Circuit:
         result = Circuit(width)
         result.ry(0, 3 * beta)
         return result
@@ -188,6 +192,127 @@ def test_gate_shift_shared_angles_match_independent_derivative(
         expected.append((objective(params + delta) - objective(params - delta)) / 2e-6)
     np.testing.assert_allclose(actual, expected, atol=2e-8)
     assert any(probes)
+
+
+def _central_difference(
+    template: Circuit, theta: np.ndarray, evaluate: Any, step: float = 1e-6
+) -> list[float]:
+    return [
+        (
+            evaluate(theta, bind_parameters(template, theta + step * unit))
+            - evaluate(theta, bind_parameters(template, theta - step * unit))
+        )
+        / (2 * step)
+        for unit in np.eye(len(theta))
+    ]
+
+
+def test_parameter_shift_follows_linear_formulas() -> None:
+    """Each gate adds its coefficient times its shift difference per parameter."""
+    theta = np.array([0.4, -0.3])
+    a, b = ParameterVector("θ", 2)
+    template = Circuit(3)
+    template.rx(0, 2.0 * a + 0.1)
+    template.rx(1, -1.5 * b)
+    template.rx(2, 0.5 * a - b + 0.2)  # one gate, two parameters
+    template.rzz(0, 2, a)
+
+    def evaluate(_: np.ndarray, circuit: Circuit) -> float:
+        return float(abs(state(circuit)) ** 2 @ energies())
+
+    shifted = parameter_shift(theta, template, evaluate)
+    assert np.all(np.abs(shifted) > 1e-3)
+    np.testing.assert_allclose(
+        shifted, _central_difference(template, theta, evaluate), atol=1e-6
+    )
+
+    # The deprecated index-based marks become the same formulas.
+    legacy = Circuit(3)
+    for qubit, scale in enumerate([2.0, -1.5]):
+        legacy.rx(qubit, 0.0)
+        with pytest.warns(DeprecationWarning, match="parameterize"):
+            parameterize(legacy, qubit, scale=scale, offset=0.1 if qubit == 0 else 0.0)
+    legacy.rx(2, 0.0)
+    rotation = list(legacy.icr.evolve)[-1]
+    with pytest.warns(DeprecationWarning, match="parameter_index"):
+        rotation.parameter_index = 0
+    np.testing.assert_allclose(
+        parameter_shift(theta, legacy, evaluate),
+        _central_difference(legacy, theta, evaluate),
+        atol=1e-6,
+    )
+
+    second_angle = Circuit(1)
+    second_angle.u(0, 0.1, Parameter("φ"), 0.3)
+    with pytest.raises(ValueError, match="single-angle"):
+        parameter_shift(np.array([0.2]), second_angle, evaluate)
+
+    # A ready circuit has no parameters left to shift.
+    with pytest.raises(
+        ValueError, match="has no parameters: its angles are already numbers"
+    ):
+        parameter_shift(theta, bind_parameters(template, theta), evaluate)
+    with pytest.raises(
+        ValueError, match="got 1 values for a circuit with 2 parameters"
+    ):
+        parameter_shift(np.array([0.2]), template, evaluate)
+
+
+def _gate_shift_objective(solver: QAOASolver) -> CircuitObjective:
+    def evaluate(theta: np.ndarray, circuit: Circuit | None, probe: bool) -> float:
+        vector = state(circuit if circuit is not None else solver.build_circuit(theta))
+        return float(abs(vector) ** 2 @ energies())
+
+    return CircuitObjective(evaluate)
+
+
+def test_custom_linear_mixer_gets_exact_gate_shifts() -> None:
+    def offset_mixer(width: int, beta: Any) -> Circuit:
+        circuit = Circuit(width)
+        for qubit in range(width):
+            circuit.rx(qubit, 2 * beta + 0.5)
+            circuit.ryy(0, 1, -beta)
+        return circuit
+
+    solver = QAOASolver(problem(), layers=2, mixer=offset_mixer, verbose=False)
+    assert solver._resolved_gradient_method() == "finite_difference"
+    solver.gradient_method = "auto"
+    assert solver._resolved_gradient_method() == "parameter_shift"
+    solver.num_qubits = 3
+    params = np.linspace(0.23, 0.67, 4)
+    objective = _gate_shift_objective(solver)
+    actual = solver._compute_gradient(params, objective)
+    expected = []
+    for index in range(len(params)):
+        delta = np.zeros_like(params)
+        delta[index] = 1e-6
+        expected.append((objective(params + delta) - objective(params - delta)) / 2e-6)
+    np.testing.assert_allclose(actual, expected, atol=2e-8)
+
+
+@pytest.mark.parametrize("gate", ["phase", "sine"])
+def test_gate_shift_rejects_unsupported_mixer_before_probing(gate: str) -> None:
+    def mixer(width: int, beta: Any) -> Circuit:
+        circuit = Circuit(width)
+        for qubit in range(width):
+            if gate == "phase":
+                circuit.p(qubit, 2 * beta)  # a formula, but not a Pauli rotation
+            else:
+                circuit.rx(qubit, float(np.sin(beta)))  # no symbolic form
+        return circuit
+
+    solver = QAOASolver(problem(), mixer=mixer, gradient_method="auto", verbose=False)
+    assert solver._resolved_gradient_method() == "finite_difference"
+    solver.gradient_method = "parameter_shift"
+    calls = []
+
+    def evaluate(theta: np.ndarray, circuit: Circuit | None, probe: bool) -> float:
+        calls.append(circuit)
+        return 0.0
+
+    with pytest.raises(ValueError, match="RXX, RYY or RZZ"):
+        solver._compute_gradient(np.zeros(2), CircuitObjective(evaluate))
+    assert calls == []
 
 
 def test_cvar_fractional_boundary_and_mean_limit() -> None:
@@ -407,24 +532,6 @@ def test_custom_gradient_uses_guarded_objective_and_preserves_inputs() -> None:
         result = solver.run(shots=16)
     assert execute.call_count == 2
     assert result.metadata["budget_exhausted"]
-
-
-def test_gate_shift_rejects_custom_mixer_before_probing() -> None:
-    solver = QAOASolver(
-        problem(),
-        mixer=lambda width, beta: XMixer()(width, beta),
-        gradient_method="parameter_shift",
-    )
-    calls = []
-
-    def evaluate(theta: np.ndarray, circuit: Circuit | None, probe: bool) -> float:
-        calls.append(circuit)
-        return 0.0
-
-    objective = CircuitObjective(evaluate)
-    with pytest.raises(ValueError, match="built-in mixer"):
-        solver._compute_gradient(np.zeros(2), objective)
-    assert calls == []
 
 
 @pytest.mark.parametrize(

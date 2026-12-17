@@ -7,7 +7,7 @@ from ....circuit import Circuit
 from ....jobmanager import JobManager
 from ....jobmanager.job_result import JobResult
 from ...base import QuantumAlgorithm
-from ..ansatz.standard import standard_qaoa_ansatz
+from ..ansatz.standard import SymbolicMixerError, standard_qaoa_ansatz
 from ..parameters import bind_parameters, count_parameters
 from ..ansatz.hardware_efficient import hardware_efficient_ansatz
 from ...utils.optimizers import (
@@ -39,6 +39,7 @@ from ..differentiation import (
     finite_difference,
     parameter_shift,
     spsa_gradient,
+    supports_parameter_shift,
 )
 
 
@@ -158,10 +159,11 @@ class QAOASolver(QuantumAlgorithm):
         initial_params: Initial parameters for optimization (optional)
         ansatz: ``standard`` (default), ``hardware_efficient``, or a builder
             ``(n_qubits, layers) -> Circuit``. Custom builders own the whole
-            circuit. Numeric angles are fixed. Mark adjustable arguments with
-            ``qpiai_quantum.algorithms.opt.parameterize``. Shared indices, scaling,
-            offsets, and separate arguments in multi-angle gates are supported.
+            circuit. Numeric angles are fixed. Write each adjustable angle with
+            a ``Parameter`` formula, such as ``circuit.rx(0, 2 * theta[0])``;
+            parameters may be shared across gates and arguments.
         mixer: ``x``, ``xy``, or a ``(n_qubits, beta) -> Circuit`` factory.
+            ``beta`` is a number, or a parameter when the template is built.
         initial_state: Numeric unmeasured Circuit or width-to-circuit factory.
             Used only with the standard ansatz. Default: uniform superposition.
         warm_start: WarmStart component supplying a state and matching mixer.
@@ -171,7 +173,9 @@ class QAOASolver(QuantumAlgorithm):
         gradient_method: ``finite_difference`` (default), ``parameter_shift``,
             ``spsa``, ``auto``, or a ``(parameters, objective) -> gradient`` callable.
             Auto uses gate-wise shifts for supported expectation circuits and
-            central differences otherwise. Gate shifts require built-in mixers.
+            central differences otherwise. Gate shifts require the standard
+            ansatz with a mixer whose template builds from RX, RY, RZ, RXX,
+            RYY or RZZ gates.
         seed: Seed for parameter initialization and stochastic optimizers. Backend
             measurement randomness is controlled by the selected backend.
         num_starts: Number of optimizer starts. A supplied ``initial_params`` is
@@ -324,9 +328,15 @@ class QAOASolver(QuantumAlgorithm):
         self.circuit = self._build_circuit(ansatz, parameters)
         return self.circuit
 
-    def _get_ansatz(self) -> Circuit:
+    def _get_ansatz(self, allow_ready: bool = False) -> Circuit:
         """
         Private method: Select and validate ansatz based on configuration.
+
+        Args:
+            allow_ready: For standard QAOA with a mixer that cannot take a
+                symbolic beta, return a ready circuit at zero angles instead
+                of raising. The solver rebuilds standard circuits with real
+                values on every evaluation, so it only needs one to check.
 
         Returns:
             Validated ansatz circuit
@@ -337,13 +347,25 @@ class QAOASolver(QuantumAlgorithm):
             raise ValueError("Problem must have n_qubits attribute")
         n_qubits = self.problem.n_qubits
         if self.ansatz == "standard" or self.ansatz is None:
-            ansatz = standard_qaoa_ansatz(
-                n_qubits=n_qubits,
-                hamiltonian=self.problem,
-                layers=self.layers,
-                mixer=self.mixer,
-                initial_state=self.initial_state,
-            )
+            try:
+                ansatz = standard_qaoa_ansatz(
+                    n_qubits=n_qubits,
+                    hamiltonian=self.problem,
+                    layers=self.layers,
+                    mixer=self.mixer,
+                    initial_state=self.initial_state,
+                )
+            except SymbolicMixerError:
+                if not allow_ready:
+                    raise
+                ansatz = standard_qaoa_ansatz(
+                    n_qubits=n_qubits,
+                    hamiltonian=self.problem,
+                    layers=self.layers,
+                    mixer=self.mixer,
+                    parameters=[0.0] * (2 * self.layers),
+                    initial_state=self.initial_state,
+                )
         elif self.ansatz == "hardware_efficient":
             ansatz = hardware_efficient_ansatz(
                 n_qubits=n_qubits, depth=self.layers, entanglement="linear"
@@ -520,6 +542,22 @@ class QAOASolver(QuantumAlgorithm):
         )
         return (best, most_probable, sampled_energies)
 
+    def _custom_mixer_supports_shift(self) -> bool:
+        """Return whether the custom mixer's template allows gate shifts."""
+        if self.problem is None or not hasattr(self.problem, "n_qubits"):
+            return False
+        try:
+            template = standard_qaoa_ansatz(
+                n_qubits=self.problem.n_qubits,
+                hamiltonian=self.problem,
+                layers=self.layers,
+                mixer=self.mixer,
+                initial_state=self.initial_state,
+            )
+        except (TypeError, ValueError):
+            return False
+        return supports_parameter_shift(template)
+
     def _resolved_gradient_method(self) -> str | Gradient:
         """Resolve and validate the configured differentiation strategy.
 
@@ -528,10 +566,15 @@ class QAOASolver(QuantumAlgorithm):
         budget, or relative execution cost when making its choice.
         """
         method = self.gradient_method
+        # Gate shifts need the standard template: its angles are formulas in
+        # gamma and beta, which give the chain rule for shared, weighted
+        # angles. A custom mixer qualifies when its template builds from
+        # supported rotations; custom circuits are not checked.
         supports_shift = self.ansatz in (None, "standard") and (
             isinstance(self.mixer, str)
             or isinstance(self.mixer, XMixer | XYMixer)
             or isinstance(getattr(self.mixer, "__self__", None), WarmStart)
+            or self._custom_mixer_supports_shift()
         )
         if method == "auto":
             return (
@@ -543,7 +586,8 @@ class QAOASolver(QuantumAlgorithm):
             not supports_shift or self.aggregation is not None
         ):
             raise ValueError(
-                "parameter_shift requires a standard expectation ansatz with a built-in mixer"
+                "parameter_shift requires a standard expectation ansatz whose mixer "
+                "builds a template from RX, RY, RZ, RXX, RYY or RZZ gates"
             )
         return method
 
@@ -566,9 +610,17 @@ class QAOASolver(QuantumAlgorithm):
                 raise ValueError(
                     "parameter_shift requires a circuit-aware budgeted objective"
                 )
-            gradient = parameter_shift(
-                parameters, self.build_circuit(parameters), cost_function.probe
+            # Gate shifts are only allowed for the standard ansatz (see
+            # _resolved_gradient_method), so build its template once.
+            template = standard_qaoa_ansatz(
+                n_qubits=self.num_qubits,
+                hamiltonian=self.problem,
+                layers=self.layers,
+                mixer=self.mixer,
+                initial_state=self.initial_state,
             )
+            template.measure_all()
+            gradient = parameter_shift(parameters, template, cost_function.probe)
         elif method == "spsa":
             gradient = spsa_gradient(
                 parameters, cost_function, self.gradient_step, self._gradient_rng
@@ -882,6 +934,10 @@ class QAOASolver(QuantumAlgorithm):
 
     def _count_parameters(self) -> int:
         """Count the number of parameters in the ansatz circuit."""
+        if self.ansatz in (None, "standard"):
+            # Standard QAOA always has gamma and beta per layer, even for a
+            # mixer that cannot build a template.
+            return 2 * self.layers
         circuit = self.build_circuit()
         return count_parameters(circuit)
 
@@ -1049,8 +1105,15 @@ class QAOASolver(QuantumAlgorithm):
             raise ValueError("Problem must have get_hamiltonian_terms() method")
         self.num_qubits = self.problem.n_qubits
         effective_gradient_method = self._resolved_gradient_method()
-        ansatz = self._get_ansatz()
-        n_params = count_parameters(ansatz)
+        ansatz = self._get_ansatz(allow_ready=True)
+
+        # Count parameters (2 per layer for standard QAOA: gamma and beta)
+        n_params = (
+            2 * self.layers
+            if self.ansatz in (None, "standard")
+            else count_parameters(ansatz)
+        )
+
         rng = np.random.default_rng(self.seed)
         self._gradient_rng = np.random.default_rng(self.seed)
         start_points = self._make_start_points(n_params, rng)

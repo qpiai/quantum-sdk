@@ -20,6 +20,40 @@ they are always listed under **Breaking**.
   cloud runs alike; it was a list of lists. Index it as `rho[i, j]` (or
   `rho[i][j]`), compare with `np.allclose`, and call `.tolist()` where a list
   is needed, such as before `json.dumps`. `to_json()` output is unchanged.
+- **Circuits with unbound adjustable angles are refused** by `to_qasm()`,
+  `QASM2.generate`, `Circuit.run()` on every device and
+  `StatevectorSimulator.run()`, with a `ValueError` that gives the number of
+  missing values. Templates such as `uccsd_ansatz` were exported or run with
+  their placeholder angles (`rz(0.0)`). Pass `parameters=[...]` or call
+  `bind_parameters(circuit, values)` first; circuits with only fixed angles
+  are unaffected.
+- **`standard_qaoa_ansatz(parameters=...)` and `QAOASolver.build_circuit(...)`
+  with values return ready circuits**, so `count_parameters` on them is 0.
+  Without values they return the template, with `2 * layers` parameters.
+  `parameter_shift(values, circuit, ...)` takes the template and binds it
+  before shifting; given a ready circuit, it raises and says to pass the
+  template.
+- **Adjustable angles are `Parameter` formulas written into the gate**, such
+  as `circuit.rx(0, 2 * theta + 0.5)`, instead of a placeholder number plus a
+  separate mark. The formula is the only record of the angle, so the two can
+  no longer disagree. What changes for existing code:
+  - A template's `operation.params` holds `ParameterExpression` objects for
+    its adjustable angles, not placeholder zeros. Bound circuits still hold
+    plain floats.
+  - `to_json()` writes such an angle as
+    `{"terms": {"θ[0]": 2.0}, "constant": 0.5}` and adds a top-level
+    `"parameters"` list (the value order); it no longer writes
+    `parameter_index`, `parameter_scale` or `parameter_bindings`. Bound
+    circuits serialize as before.
+  - A QAOA mixer factory is called with the parameter `β[layer]` when the
+    template is built, and with the number otherwise. A factory that applies
+    functions such as `math.sin` to beta can build only ready circuits: the
+    template raises `ValueError`, and `QAOASolver` still runs it, with finite
+    differences. Mixers marked with `parameterize()` keep working.
+  - Standard QAOA templates declare their order `[γ[0], β[0], γ[1], ...]` on
+    the circuit.
+  - Two different parameters with the same name in one circuit raise
+    `ValueError`.
 
 ### Added
 
@@ -35,6 +69,26 @@ they are always listed under **Breaking**.
   matrix, with qubit 0 as the least significant bit.
   `Statevector.expectation_value()` and `DensityMatrix.expectation_value()`
   do the same.
+- Symbolic circuit parameters: `Parameter`, `ParameterVector` and
+  `ParameterExpression` (exported from `qpiai_quantum` and
+  `qpiai_quantum.circuit`). Gate methods accept linear formulas of them
+  (`+`, `-`, and `*` or `/` by numbers). `Circuit.parameters` and
+  `circuit_parameters(circuit)` list them in value order: first appearance,
+  with a vector taking `name[0]` up to its highest used element. Drawings
+  label such gates with the formula.
+- `Circuit.to_qasm(parameters=...)` and `Circuit.run(parameters=...)` bind a
+  template's adjustable angles before exporting or running it; the algorithm
+  `to_qasm()` accepts `parameters` too. They, and `bind_parameters`, also take
+  a `{parameter or name: value}` mapping, which may bind only some parameters
+  and returns a smaller template. `bind_parameters` and `count_parameters`
+  are exported from `qpiai_quantum.algorithms.opt`, and bound circuits keep
+  the template's name.
+- `bind_parameters(circuit, values, inplace=True)` fills the angles into
+  `circuit` itself instead of a copy, for a circuit no other code still needs
+  as a template. The default still copies.
+- QAOA's `parameter_shift` gradient (and `gradient_method="auto"`) works with
+  custom mixers whose template builds from RX, RY, RZ, RXX, RYY or RZZ gates,
+  not only the built-in ones, and with formulas that use several parameters.
 
 ### Changed
 
@@ -47,6 +101,25 @@ they are always listed under **Breaking**.
   number of qubits.
 - `uccsd_ansatz` and the matter HVA builders create their rotations with
   `circuit.rz()`, so the gates are named `RZ` like other rotations.
+- The built-in ansatz builders (hardware-efficient, two-local, standard VQE,
+  standard QAOA, UCCSD, matter HVA) write their angles as `Parameter`
+  formulas. Values, order and counts are unchanged.
+
+### Deprecated
+
+- **`parameterize()`** and the **`CircuitOperation.parameter_index`,
+  `parameter_scale` and `parameter_bindings`** fields (constructor arguments
+  and attributes); they
+  will be removed together in 0.11.0. They show a `DeprecationWarning` and
+  still work: they write the formula `scale * θ[index] + offset` into the
+  gate, and reading a field works it out from the formula. Write the formula
+  directly: `theta = ParameterVector("θ", n)`, then
+  `circuit.rz(0, 2 * theta[0])` instead of `circuit.rz(0, 0.0)` followed by
+  `parameterize(circuit, 0, scale=2)`.
+- **`metadata["qaoa"]["parameter_count"]`** on standard QAOA templates; it
+  will be removed in 0.11.0, together with the index-based marks. It is still
+  set, but a metadata entry cannot warn when read. Use
+  `count_parameters(template)` instead.
 
 ### Fixed
 
@@ -67,6 +140,10 @@ they are always listed under **Breaking**.
 - Gate boxes are sized from the rendered label, so parameter labels no longer
   run over the box edges.
 - The classical register is drawn only when the circuit measures into it.
+- QAOA's `parameter_shift` gradient reads every adjustable angle; it ignored
+  angles marked with `parameterize()`, which would have given a zero gradient
+  for them. A formula inside a controlled gate or a composite body is now
+  refused instead of being skipped.
 
 ### Security
 

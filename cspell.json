@@ -300,7 +300,9 @@
     "ismath",
     "iscomplexobj",
     "tolist",
-    "Hamiltonians"
+    "Hamiltonians",
+    "inplace",
+    "ufunc"
   ],
   "ignorePaths": [
     "node_modules/**",

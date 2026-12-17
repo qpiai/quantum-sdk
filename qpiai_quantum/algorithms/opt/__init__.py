@@ -3,7 +3,12 @@
 from . import solvers
 from . import problems
 from . import ansatz
-from .parameters import parameterize
+from .parameters import (
+    bind_parameters,
+    circuit_parameters,
+    count_parameters,
+    parameterize,
+)
 from .qaoa_components import (
     Aggregation,
     BasisState,
@@ -19,6 +24,9 @@ __all__ = [
     "solvers",
     "problems",
     "ansatz",
+    "bind_parameters",
+    "circuit_parameters",
+    "count_parameters",
     "parameterize",
     "Aggregation",
     "BasisState",

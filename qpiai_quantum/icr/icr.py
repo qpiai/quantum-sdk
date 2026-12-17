@@ -1,6 +1,7 @@
 from qpiai_quantum.circuit import QuantumRegister, ClassicalRegister
 from .circuitevolution import CircuitEvolutionList
 from .circuitoperation import CircuitOperation
+from .parameter import Parameter, ordered_parameters
 
 
 class IntermediateCircuitRepresentation:
@@ -35,6 +36,9 @@ class IntermediateCircuitRepresentation:
 
         # create the Evolution List
         self.evolve = CircuitEvolutionList()
+        # Optional value-list order for the circuit's parameters; may include
+        # parameters no gate uses (standard QAOA keeps 2p slots).
+        self.parameter_order: list[Parameter] | None = None
 
     def _init_metadata(self):
         """
@@ -101,7 +105,7 @@ class IntermediateCircuitRepresentation:
         Convert the circuit to json format.
         """
 
-        return {
+        result = {
             "name": self.name,
             "metadata": self.metadata,
             "num_qubits": self.num_qubits,
@@ -110,3 +114,10 @@ class IntermediateCircuitRepresentation:
             "cregs": [creg.to_json() for creg in self.cregs],
             "evolve": [operation.to_json() for operation in self.evolve],
         }
+        parameters = ordered_parameters(
+            self.evolve, getattr(self, "parameter_order", None)
+        )
+        if parameters:
+            # The order of the value list for bind_parameters.
+            result["parameters"] = [parameter.name for parameter in parameters]
+        return result
