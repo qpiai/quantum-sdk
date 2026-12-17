@@ -4,28 +4,68 @@ import math
 import re
 from numbers import Integral, Real
 from typing import Any, SupportsFloat, SupportsIndex, cast
+
+import numpy as np
+
 from .exceptions import InvalidResponseError
 from .result_contract import (
     ContractValidationError,
     DensityMatrixData,
-    StatevectorData,
     decode_density_matrix_contract,
     decode_statevector_contract,
 )
 
 
-def decode_statevector(statevector: object) -> StatevectorData | None:
-    """Decode a statevector and return the SDK's canonical column-vector shape."""
+def decode_statevector(statevector: object) -> np.ndarray | None:
+    """Decode a statevector into a flat complex NumPy array.
+
+    Accepts the JSON contract's flat or column-shaped amplitude lists, and
+    arrays already decoded from binary artifacts.
+    """
     try:
-        return decode_statevector_contract(statevector)
+        if isinstance(statevector, np.ndarray):
+            vector = np.asarray(statevector).reshape(-1)
+            if not np.iscomplexobj(vector) or not np.all(np.isfinite(vector)):
+                raise ContractValidationError(
+                    "Statevector contains an invalid complex amplitude"
+                )
+            decoded: np.ndarray = np.array(vector, dtype=complex)
+            return decoded
+        column = decode_statevector_contract(statevector)
+        if column is None:
+            return None
+        flat: np.ndarray = np.array(
+            [amplitude for (amplitude,) in column], dtype=complex
+        )
+        return flat
     except ContractValidationError as exc:
         raise InvalidResponseError(str(exc)) from exc
 
 
-def decode_density_matrix(density_matrix: object) -> DensityMatrixData | None:
-    """Decode JSON complex entries in a density matrix."""
+def decode_density_matrix(density_matrix: object) -> np.ndarray | None:
+    """Decode a density matrix into a square complex NumPy array.
+
+    Accepts the JSON contract's nested lists, and arrays already decoded from
+    binary artifacts.
+    """
     try:
-        return decode_density_matrix_contract(density_matrix)
+        if isinstance(density_matrix, np.ndarray):
+            if (
+                density_matrix.ndim != 2
+                or density_matrix.shape[0] != density_matrix.shape[1]
+            ):
+                raise ContractValidationError("Density matrix must be square")
+            if not np.all(np.isfinite(density_matrix)):
+                raise ContractValidationError(
+                    "Density matrix contains a non-finite complex amplitude"
+                )
+            matrix: np.ndarray = np.array(density_matrix, dtype=complex)
+            return matrix
+        rows: DensityMatrixData | None = decode_density_matrix_contract(density_matrix)
+        if not rows:
+            return None
+        decoded: np.ndarray = np.array(rows, dtype=complex)
+        return decoded
     except ContractValidationError as exc:
         raise InvalidResponseError(str(exc)) from exc
 

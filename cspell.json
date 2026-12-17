@@ -297,7 +297,10 @@
     "imags",
     "filelock",
     "cbook",
-    "ismath"
+    "ismath",
+    "iscomplexobj",
+    "tolist",
+    "Hamiltonians"
   ],
   "ignorePaths": [
     "node_modules/**",

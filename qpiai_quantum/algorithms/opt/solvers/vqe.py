@@ -4,6 +4,7 @@ import numpy as np
 import warnings
 from dataclasses import dataclass
 from ....circuit import Circuit
+from ....quantum_info.expectation import expectation_value
 from ....jobmanager import JobManager
 from ....jobmanager.job_result import JobResult
 from ....results.base_result import BaseQuantumResult
@@ -271,45 +272,8 @@ class VQESolver(QuantumAlgorithm):
         statevector: list | np.ndarray,
         terms: list[tuple[list[tuple[int, str]], float]],
     ) -> float:
-        """
-        Compute expectation value exactly from a complex statevector.
-        """
-        state = np.asarray(statevector, dtype=complex).reshape(-1)
-        dimension = state.size
-        if dimension == 0 or dimension & dimension - 1:
-            raise ValueError("Statevector length must be a non-zero power of two")
-        norm = float(np.linalg.norm(state))
-        if not np.isfinite(norm) or not np.isclose(norm, 1.0, rtol=1e-07, atol=1e-09):
-            raise ValueError("Statevector must be normalized before energy evaluation")
-        state /= norm
-        n_qubits = dimension.bit_length() - 1
-        expectation = 0.0
-        for ops, coeff in terms:
-            if not ops:
-                expectation += coeff
-                continue
-            evolved_state = state.copy()
-            for qubit_idx, op_name in ops:
-                if op_name == "I":
-                    continue
-                shape = (2 ** (n_qubits - 1 - qubit_idx), 2, 2**qubit_idx)
-                state_tensor = evolved_state.reshape(shape)
-                if op_name == "Z":
-                    state_tensor[:, 1, :] *= -1
-                    evolved_state = state_tensor.reshape(-1)
-                elif op_name == "X":
-                    state_tensor = state_tensor[:, [1, 0], :]
-                    evolved_state = state_tensor.reshape(-1)
-                elif op_name == "Y":
-                    new_tensor = np.empty_like(state_tensor)
-                    new_tensor[:, 0, :] = -1j * state_tensor[:, 1, :]
-                    new_tensor[:, 1, :] = 1j * state_tensor[:, 0, :]
-                    evolved_state = new_tensor.reshape(-1)
-                else:
-                    raise ValueError(f"Unknown Pauli operator: {op_name}")
-            term_val = np.vdot(state, evolved_state).real
-            expectation += coeff * term_val
-        return expectation
+        """Compute the expectation value exactly from a complex statevector."""
+        return expectation_value(statevector, terms)
 
     def _compute_counts_expectation(
         self, counts: dict[str, int], terms: list[tuple[list[tuple[int, str]], float]]

@@ -96,8 +96,10 @@ def test_numeric_artifacts_decode_to_canonical_shapes() -> None:
         }
     )
 
-    assert parsed["statevector"] == statevector
-    assert parsed["density_matrix"] == density_matrix
+    assert isinstance(parsed["statevector"], np.ndarray)
+    np.testing.assert_array_equal(parsed["statevector"], [1.0, 0.0])
+    assert isinstance(parsed["density_matrix"], np.ndarray)
+    np.testing.assert_array_equal(parsed["density_matrix"], density_matrix)
 
 
 @pytest.mark.parametrize(

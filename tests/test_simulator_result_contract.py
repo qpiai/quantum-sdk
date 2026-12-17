@@ -33,7 +33,7 @@ def test_bell_json_fixture_passes_contract_and_jobmanager_decoder() -> None:
     assert isinstance(contracted_statevector, list)
     assert isinstance(contracted_density_matrix, list)
     np.testing.assert_allclose(
-        np.asarray(contracted_statevector), parsed["statevector"]
+        np.asarray(contracted_statevector).reshape(-1), parsed["statevector"]
     )
     np.testing.assert_allclose(
         np.asarray(contracted_density_matrix), parsed["density_matrix"]
@@ -87,7 +87,7 @@ def test_binary_contract_and_jobmanager_use_same_manifest_rules() -> None:
     validate_binary_response(body, manifest, {"statevector", "density_matrix"})
     parsed = JobManager._decode_binary_artifact_payload(body, manifest)
 
-    np.testing.assert_allclose(parsed["statevector"], statevector.reshape(-1, 1))
+    np.testing.assert_allclose(parsed["statevector"], statevector)
     np.testing.assert_allclose(parsed["density_matrix"], density_matrix)
 
 

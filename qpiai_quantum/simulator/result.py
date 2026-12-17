@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from ..results.base_result import BaseQuantumResult
+from ..results.base_result import BaseQuantumResult, as_density_matrix, as_statevector
 
 
 class QasmSimulatorResult(BaseQuantumResult):
@@ -32,7 +32,7 @@ class QasmSimulatorResult(BaseQuantumResult):
         "_statevector",
         "message",
         "_probabilities",
-        "density_matrix",
+        "_density_matrix",
         "_execution_time",
         "cpu_usage",
         "memory_usage",
@@ -51,9 +51,9 @@ class QasmSimulatorResult(BaseQuantumResult):
         self,
         name: str | None = None,
         counts: dict[str, int] | None = None,
-        statevector: list | None = None,
+        statevector: Any = None,
         probabilities: dict[str, float] | None = None,
-        density_matrix=None,
+        density_matrix: Any = None,
         message: str | None = "Job executed successfully",
         execution_time: float = 0.0,
         cpu_usage: float = 0.0,
@@ -70,10 +70,10 @@ class QasmSimulatorResult(BaseQuantumResult):
     ):
         self.name = name
         self._counts = counts
-        self._statevector = statevector
+        self._statevector = as_statevector(statevector)
         self.message = message
         self._probabilities = probabilities
-        self.density_matrix = density_matrix
+        self._density_matrix = as_density_matrix(density_matrix)
         self._execution_time = execution_time
         self.cpu_usage = cpu_usage
         self.memory_usage = memory_usage
@@ -94,12 +94,25 @@ class QasmSimulatorResult(BaseQuantumResult):
         return self._execution_time
 
     @property
-    def statevector(self) -> list | None:
+    def statevector(self) -> np.ndarray | None:
         return self._statevector
 
     @statevector.setter
-    def statevector(self, value: list | None):
-        self._statevector = value
+    def statevector(self, value: Any) -> None:
+        self._statevector = as_statevector(value)
+
+    @property
+    def density_matrix(self) -> np.ndarray | None:
+        """Density matrix as a square complex NumPy array, or None.
+
+        Set for mixed final states (for example after mid-circuit
+        measurement); rows and columns use the statevector's bit order.
+        """
+        return self._density_matrix
+
+    @density_matrix.setter
+    def density_matrix(self, value: Any) -> None:
+        self._density_matrix = as_density_matrix(value)
 
     @property
     def probabilities(self) -> dict[str, float] | None:
@@ -204,13 +217,13 @@ class QasmSimulatorResult(BaseQuantumResult):
                 f"  counts: {len(self.counts)} entries ({preview_text}{suffix})"
             )
 
-        if self.statevector:
-            sv_length = (
-                len(self.statevector)
-                if isinstance(self.statevector, list)
-                else "unknown"
+        if self.statevector is not None:
+            lines.append(f"  statevector: available (dim={len(self.statevector)})")
+
+        if self.density_matrix is not None:
+            lines.append(
+                f"  density_matrix: available (dim={len(self.density_matrix)})"
             )
-            lines.append(f"  statevector: available (dim={sv_length})")
 
         if self.shots and self.shots > 0:
             lines.append(f"  shots: {self.shots}")
@@ -242,7 +255,7 @@ class QasmSimulatorResult(BaseQuantumResult):
         }
         if self.counts:
             data["counts"] = self.counts
-        if self.statevector:
+        if self.statevector is not None:
             data["statevector"] = self.statevector
         if self.density_matrix is not None:
             data["density_matrix"] = self.density_matrix

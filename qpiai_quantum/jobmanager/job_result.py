@@ -1,5 +1,5 @@
 from typing import Any, Optional
-from ..results.base_result import BaseQuantumResult
+from ..results.base_result import BaseQuantumResult, as_density_matrix, as_statevector
 import numpy as np
 
 
@@ -10,7 +10,7 @@ class JobResult(BaseQuantumResult):
         "_statevector",
         "message",
         "_probabilities",
-        "density_matrix",
+        "_density_matrix",
         "_execution_time",
         "cpu_usage",
         "memory_usage",
@@ -27,9 +27,9 @@ class JobResult(BaseQuantumResult):
         self,
         name: str | None = None,
         counts: dict[str, int] | None = None,
-        statevector: list[list[complex]] | None = None,
+        statevector: Any = None,
         probabilities: dict[str, float] | None = None,
-        density_matrix: list[list[complex]] | None = None,
+        density_matrix: Any = None,
         message: str | None = "Job executed successfully",
         execution_time: float = 0.0,
         cpu_usage: float = 0.0,
@@ -44,10 +44,10 @@ class JobResult(BaseQuantumResult):
     ):
         self.name = name
         self._counts = counts
-        self._statevector = statevector
+        self._statevector = as_statevector(statevector)
         self.message = message
         self._probabilities = probabilities
-        self.density_matrix = density_matrix
+        self._density_matrix = as_density_matrix(density_matrix)
         self._execution_time = execution_time
         self.cpu_usage = cpu_usage
         self.memory_usage = memory_usage
@@ -65,12 +65,25 @@ class JobResult(BaseQuantumResult):
         return self._execution_time
 
     @property
-    def statevector(self) -> list[list[complex]] | None:
+    def statevector(self) -> np.ndarray | None:
         return self._statevector
 
     @statevector.setter
-    def statevector(self, value: list[list[complex]] | None):
-        self._statevector = value
+    def statevector(self, value: Any) -> None:
+        self._statevector = as_statevector(value)
+
+    @property
+    def density_matrix(self) -> np.ndarray | None:
+        """Density matrix as a square complex NumPy array, or None.
+
+        Set for mixed final states (for example after mid-circuit
+        measurement); rows and columns use the statevector's bit order.
+        """
+        return self._density_matrix
+
+    @density_matrix.setter
+    def density_matrix(self, value: Any) -> None:
+        self._density_matrix = as_density_matrix(value)
 
     @property
     def probabilities(self) -> dict[str, float] | None:
@@ -192,21 +205,13 @@ class JobResult(BaseQuantumResult):
                 f"  counts: {len(self.counts)} entries ({preview_text}{suffix})"
             )
 
-        if self.statevector:
-            sv_length = (
-                len(self.statevector)
-                if isinstance(self.statevector, list)
-                else "unknown"
-            )
-            lines.append(f"  statevector: available (dim={sv_length})")
+        if self.statevector is not None:
+            lines.append(f"  statevector: available (dim={len(self.statevector)})")
 
-        if self.density_matrix:
-            dm_length = (
-                len(self.density_matrix)
-                if isinstance(self.density_matrix, list)
-                else "unknown"
+        if self.density_matrix is not None:
+            lines.append(
+                f"  density_matrix: available (dim={len(self.density_matrix)})"
             )
-            lines.append(f"  density_matrix: available (dim={dm_length})")
 
         if self.shots and self.shots > 0:
             lines.append(f"  shots: {self.shots}")
@@ -220,7 +225,7 @@ class JobResult(BaseQuantumResult):
         import json
 
         def json_encoder(obj):
-            if isinstance(obj, np.complexfloating):
+            if isinstance(obj, complex | np.complexfloating):
                 return str(obj)
             elif isinstance(obj, np.ndarray):
                 return obj.tolist()
@@ -251,13 +256,13 @@ class JobResult(BaseQuantumResult):
         if self.counts:
             data["counts"] = self.counts
 
-        if self.statevector:
+        if self.statevector is not None:
             data["statevector"] = self.statevector
 
         if self.probabilities:
             data["probabilities"] = self.probabilities
 
-        if self.density_matrix:
+        if self.density_matrix is not None:
             data["density_matrix"] = self.density_matrix
 
         execution_metrics = {}

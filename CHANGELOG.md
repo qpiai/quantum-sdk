@@ -8,6 +8,19 @@ they are always listed under **Breaking**.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`result.statevector` is a flat complex NumPy array** of length `2**n`, for
+  local and cloud runs alike. Cloud results were column-shaped lists
+  (`[[a0], [a1], ...]`) and local results flat lists. Replace `sv[i][0]` with
+  `sv[i]`, compare with `np.allclose` instead of `==`, and call `.tolist()`
+  where a list is needed, such as before `json.dumps`. `to_json()` writes the
+  statevector as a flat list.
+- **`result.density_matrix` is a square complex NumPy array**, for local and
+  cloud runs alike; it was a list of lists. Index it as `rho[i, j]` (or
+  `rho[i][j]`), compare with `np.allclose`, and call `.tolist()` where a list
+  is needed, such as before `json.dumps`. `to_json()` output is unchanged.
+
 ### Added
 
 - `StatevectorSimulator.PARALLEL_MIN_QUBITS` (default 14) and
@@ -17,6 +30,11 @@ they are always listed under **Breaking**.
   and returns one figure; long circuits wrap onto further rows of it. In a
   notebook the figure is displayed once; in a script it can be saved or
   shown on demand.
+- `qpiai_quantum.quantum_info.expectation_value(state, hamiltonian)` computes
+  the exact energy of a Pauli-sum Hamiltonian for a statevector or density
+  matrix, with qubit 0 as the least significant bit.
+  `Statevector.expectation_value()` and `DensityMatrix.expectation_value()`
+  do the same.
 
 ### Changed
 

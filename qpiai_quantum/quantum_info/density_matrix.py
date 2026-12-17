@@ -2,7 +2,7 @@
 
 import time
 import numpy as np
-from typing import Union, Optional
+from typing import Any, Union, Optional
 from ..circuit.circuit import Circuit
 from ..jobmanager import JobManager
 from ..formalism.density_matrix.base_density_matrix import BaseDensityMatrix
@@ -294,6 +294,16 @@ class DensityMatrix(BaseDensityMatrix):
 
     # Methods purity(), trace(), is_valid(), von_neumann_entropy(), is_pure(), fidelity()
     # are inherited from BaseDensityMatrix
+
+    def expectation_value(self, hamiltonian: Any) -> float:
+        """Return Tr(rho H) for a Pauli-sum Hamiltonian.
+
+        See :func:`qpiai_quantum.quantum_info.expectation_value` for the term
+        format and bit order.
+        """
+        from .expectation import expectation_value
+
+        return expectation_value(np.asarray(self), hamiltonian)
 
     def entropy(self) -> float:
         """

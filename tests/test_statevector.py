@@ -4,12 +4,14 @@ import os
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 # Ensure qpiai_quantum is in path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from qpiai_quantum.quantum_info.statevector import Statevector
 from qpiai_quantum.quantum_info.density_matrix import DensityMatrix
+from qpiai_quantum.quantum_info import expectation_value
 from qpiai_quantum.circuit import Circuit
 from qpiai_quantum.simulator.statevector import StatevectorSimulator
 from qpiai_quantum.simulator.result import QasmSimulatorResult
@@ -177,7 +179,7 @@ class TestStatevector(unittest.TestCase):
         result = JobResult()
         result.statevector = [[1.0], [0.0]]
         np.testing.assert_array_equal(
-            Statevector._require_result_statevector(result), [[1.0], [0.0]]
+            Statevector._require_result_statevector(result), [1.0, 0.0]
         )
 
     def test_result_validator_rejects_missing_cloud_state(self):
@@ -186,6 +188,67 @@ class TestStatevector(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "returned no statevector"):
             Statevector._require_result_statevector(JobResult())
+
+
+BELL = np.array([1, 0, 0, 1]) / np.sqrt(2)
+# <ZZ> = 1, <XX> = 1, <YY> = -1 for the Bell state, plus a constant term.
+BELL_TERMS = [
+    ([(0, "Z"), (1, "Z")], 1.0),
+    ([(0, "X"), (1, "X")], 0.5),
+    ([(0, "Y"), (1, "Y")], 0.25),
+    ([], 2.0),
+]
+
+
+@pytest.mark.parametrize(("qubit", "expected"), [(0, -1.0), (1, 1.0)])
+def test_expectation_value_puts_qubit_zero_in_the_lowest_bit(qubit, expected):
+    # Index 1 = binary 01: qubit 0 is 1, qubit 1 is 0.
+    assert expectation_value([0, 1, 0, 0], [([(qubit, "Z")], 1.0)]) == expected
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        BELL,
+        BELL.reshape(-1, 1).tolist(),
+        Statevector(BELL),
+        DensityMatrix(np.outer(BELL, BELL.conj())),
+    ],
+    ids=["array", "column-list", "Statevector", "DensityMatrix"],
+)
+def test_expectation_value_accepts_vectors_and_density_matrices(state):
+    class Hamiltonian:
+        def get_hamiltonian_terms(self):
+            return BELL_TERMS
+
+    assert expectation_value(state, BELL_TERMS) == pytest.approx(3.25)
+    assert expectation_value(state, Hamiltonian()) == pytest.approx(3.25)
+    if hasattr(state, "expectation_value"):
+        assert state.expectation_value(BELL_TERMS) == pytest.approx(3.25)
+
+
+@pytest.mark.parametrize(
+    ("state", "terms", "message"),
+    [
+        ([1, 0], [([(1, "Z")], 1.0)], "qubit 1"),
+        ([1, 0], [([(0, "W")], 1.0)], "Unknown Pauli"),
+        ([1, 0], [([(0, "Z")], 1j)], "real"),
+        ([2, 0], [([(0, "Z")], 1.0)], "normalized"),
+        ([1, 0, 0], [([(0, "Z")], 1.0)], "power of two"),
+    ],
+)
+def test_expectation_value_rejects_invalid_input(state, terms, message):
+    with pytest.raises(ValueError, match=message):
+        expectation_value(state, terms)
+
+
+def test_local_result_statevector_is_a_flat_array():
+    circuit = Circuit(2)
+    circuit.h(0)
+    circuit.cx(0, 1)
+    statevector = StatevectorSimulator().run(circuit, shots=1, seed=7).statevector
+    assert isinstance(statevector, np.ndarray)
+    np.testing.assert_allclose(statevector, BELL, atol=1e-12)
 
 
 if __name__ == "__main__":

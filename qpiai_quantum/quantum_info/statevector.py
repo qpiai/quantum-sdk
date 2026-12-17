@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import numpy as np
 
@@ -122,7 +123,7 @@ class Statevector:
         self._init_from_array(self._require_result_statevector(result))
 
     @staticmethod
-    def _require_result_statevector(result: BaseQuantumResult) -> list:
+    def _require_result_statevector(result: BaseQuantumResult) -> np.ndarray:
         """Return a result statevector or fail with a consistent error."""
         if result.statevector is None:
             raise RuntimeError("Statevector simulation returned no statevector")
@@ -271,6 +272,16 @@ class Statevector:
 
                 result[basis_state] = prob_value
         return result
+
+    def expectation_value(self, hamiltonian: Any) -> float:
+        """Return <psi|H|psi> for a Pauli-sum Hamiltonian.
+
+        See :func:`qpiai_quantum.quantum_info.expectation_value` for the term
+        format and bit order.
+        """
+        from .expectation import expectation_value
+
+        return expectation_value(self.data, hamiltonian)
 
     def purity(self) -> float:
         """

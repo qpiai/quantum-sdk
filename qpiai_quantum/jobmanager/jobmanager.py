@@ -1029,13 +1029,11 @@ class JobManager:
                 raw_bytes[artifact.offset_bytes : end_offset], dtype=np.dtype("<c16")
             )
             if artifact.result_type == "statevector":
-                decoded_artifacts[artifact.result_type] = np.reshape(
-                    complex_values, (-1, 1)
-                ).tolist()
+                decoded_artifacts[artifact.result_type] = complex_values.copy()
             else:
                 decoded_artifacts[artifact.result_type] = np.reshape(
                     complex_values, artifact.shape
-                ).tolist()
+                ).copy()
 
         result_data = {"counts": counts, **decoded_artifacts}
         return {

@@ -9,6 +9,43 @@ from typing import Any, Optional
 import numpy as np
 
 
+def as_statevector(value: Any) -> np.ndarray | None:
+    """Return a statevector as a flat complex NumPy array, or None.
+
+    Accepts flat ``[a0, a1, ...]`` and column ``[[a0], [a1], ...]`` forms.
+    Amplitude ``i`` belongs to the basis state whose bit ``q`` is qubit ``q``
+    (qubit 0 is the least significant bit).
+
+    Raises:
+        ValueError: If the value is not a vector of amplitudes.
+    """
+    if value is None:
+        return None
+    array = np.asarray(value, dtype=complex)
+    if array.ndim == 2 and array.shape[1] == 1:
+        array = array[:, 0]
+    if array.ndim != 1:
+        raise ValueError("A statevector must be a one-dimensional list of amplitudes")
+    return array
+
+
+def as_density_matrix(value: Any) -> np.ndarray | None:
+    """Return a density matrix as a square complex NumPy array, or None.
+
+    Row and column ``i`` belong to the same basis state as amplitude ``i`` of
+    a statevector (qubit 0 is the least significant bit).
+
+    Raises:
+        ValueError: If the value is not a square matrix.
+    """
+    if value is None:
+        return None
+    array = np.asarray(value, dtype=complex)
+    if array.ndim != 2 or array.shape[0] != array.shape[1]:
+        raise ValueError("A density matrix must be a square two-dimensional array")
+    return array
+
+
 class BaseQuantumResult(ABC):
     """
     Abstract base class for quantum execution results.
@@ -47,21 +84,24 @@ class BaseQuantumResult(ABC):
 
     @property
     @abstractmethod
-    def statevector(self) -> list | None:
+    def statevector(self) -> np.ndarray | None:
         """
         Get the quantum statevector (if available).
 
-        Returns the full quantum state as a statevector. This is only available
-        for statevector simulation methods.
+        Returns the full quantum state as a flat complex NumPy array of length
+        ``2**n``, the same shape for local and cloud runs. Amplitude ``i``
+        belongs to the basis state whose bit ``q`` is qubit ``q`` (qubit 0 is
+        the least significant bit). Only available for pure states from
+        statevector simulation.
 
         Returns:
-            list[complex]: The statevector as a list of complex amplitudes
-                          Returns None if statevector not available (e.g., for hardware runs)
+            The amplitudes, or None if no statevector is available (for
+            example hardware runs or mixed states).
 
         Example:
             >>> result = circuit.run(device_name="QpiAI-QSV-Simulator")
             >>> result.statevector
-            [[0.707+0j], [0+0j], [0+0j], [0.707+0j]]
+            array([0.70710678+0.j, 0.        +0.j, 0.        +0.j, 0.70710678+0.j])
         """
         pass
 
@@ -133,12 +173,12 @@ class BaseQuantumResult(ABC):
         """
         return self.counts
 
-    def get_statevector(self) -> list | None:
+    def get_statevector(self) -> np.ndarray | None:
         """
         Get statevector (method version of property).
 
         Returns:
-            list[complex]: Statevector amplitudes
+            Flat complex NumPy array of amplitudes, or None.
 
         Example:
             >>> sv = result.get_statevector()

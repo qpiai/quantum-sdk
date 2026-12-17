@@ -1,11 +1,14 @@
+import json
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 from qpiai_quantum.jobmanager.exceptions import InvalidResponseError
+from qpiai_quantum.jobmanager.job_result import JobResult
 from qpiai_quantum.jobmanager.jobmanager import JobManager
 from qpiai_quantum.jobmanager.result_contract import ContractValidationError
+from qpiai_quantum.quantum_info import expectation_value
 
 
 def _dual_artifact_pointer() -> tuple[dict, bytes, np.ndarray, np.ndarray]:
@@ -78,6 +81,20 @@ def test_resolve_new_binary_pointer_decodes_all_artifacts(
     assert resolved["results"]["data"]["counts"] == pointer["counts"]
     assert "statevector" in resolved["results"]["data"]
     assert "density_matrix" in resolved["results"]["data"]
+
+    parsed = JobManager()._parse_simulator_response(resolved)
+    result = JobResult(
+        counts=parsed["counts"],
+        statevector=parsed["statevector"],
+        density_matrix=parsed["density_matrix"],
+    )
+    assert isinstance(result.density_matrix, np.ndarray)
+    assert result.density_matrix.shape == (4, 4)
+    assert "density_matrix: available (dim=4)" in repr(result)
+    assert len(json.loads(result.to_json())["density_matrix"]) == 4
+    bell_terms = [([(0, "Z"), (1, "Z")], 1.0), ([(0, "X"), (1, "X")], 0.5)]
+    assert expectation_value(result.statevector, bell_terms) == pytest.approx(1.5)
+    assert expectation_value(result.density_matrix, bell_terms) == pytest.approx(1.5)
 
 
 @patch("requests.get")

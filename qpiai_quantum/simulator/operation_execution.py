@@ -129,7 +129,7 @@ def execute(
     seed: int | None,
     apply_unitary: Callable,
     check_budget: Callable[[], None],
-) -> tuple[list | None, list | None, dict[str, int], dict]:
+) -> tuple[np.ndarray | None, list | None, dict[str, int], dict]:
     if isinstance(shots, bool) or not isinstance(shots, Integral) or shots <= 0:
         raise ValueError("shots must be a positive integer")
     operations = list(flatten(operations))
@@ -220,7 +220,6 @@ def execute(
         for weight, (_, branch, _) in zip(weights, branches):
             check_budget()
             density += weight * np.outer(branch, branch.conj())
-        density = density.tolist()
     metadata = {
         "state_reference": "before_terminal_measurements"
         if any(op.gate_name.lower() == "measure" for op in terminal)
@@ -228,6 +227,6 @@ def execute(
         "state_kind": "pure" if pure else "mixed",
         "branch_count": len(branches),
     }
-    statevector = vector.tolist() if pure else None
+    statevector = vector if pure else None
     check_budget()
     return statevector, density, counts, metadata

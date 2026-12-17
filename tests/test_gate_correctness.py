@@ -92,6 +92,7 @@ def test_measurement_removes_interference() -> None:
     circuit.h(0)
     result = simulate(circuit)
     assert result.statevector is None
+    assert isinstance(result.density_matrix, np.ndarray)
     np.testing.assert_allclose(result.density_matrix, np.eye(2) / 2, atol=1e-12)
     assert result.job_metadata["state_kind"] == "mixed"
     assert set(result.counts) == {"0", "1"}
