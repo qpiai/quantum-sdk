@@ -295,7 +295,9 @@
     "fromiter",
     "imag",
     "imags",
-    "filelock"
+    "filelock",
+    "cbook",
+    "ismath"
   ],
   "ignorePaths": [
     "node_modules/**",

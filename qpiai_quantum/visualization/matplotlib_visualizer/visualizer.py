@@ -3,7 +3,12 @@ from qpiai_quantum.circuit.circuit import Circuit
 from .plotter import Plotter
 from qpiai_quantum.icr.circuitoperation import OperationType
 from typing import Any
+import matplotlib
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+
+DEFAULT_FOLD = 16
+"""Layout units per row before a circuit drawing wraps."""
 
 
 class MatplotlibVisualizer:
@@ -31,18 +36,58 @@ class MatplotlibVisualizer:
         theme: str = "light",
         dpi: int = 200,
         use_mathtext: bool = True,
-    ) -> None:
+        fold: int = DEFAULT_FOLD,
+    ) -> Figure:
+        """Draw the circuit, display it, and return the figure.
+
+        In IPython the figure is shown as a PNG rendered at ``dpi``; elsewhere
+        ``plt.show()`` is called. Arguments are those of :meth:`draw_icr`.
         """
-        Controller for the plotting of the circuit or ICR. Directly interacts with the Matplotlib
-        plotter to create the visualization.
+        fig = MatplotlibVisualizer.draw_icr(
+            icr, theme=theme, use_mathtext=use_mathtext, fold=fold
+        )
+        try:
+            import io
+            from IPython.display import display, Image
+            from PIL import Image as PILImage
+
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+            buf.seek(0)
+            actual_width = PILImage.open(buf).width
+            # Display at the figure's natural size; the extra pixels add sharpness.
+            display(Image(data=buf.getvalue(), width=int(actual_width * 100 / dpi)))
+        except ImportError:
+            plt.show()
+        plt.close(fig)
+        return fig
+
+    @staticmethod
+    def draw_icr(
+        icr: Circuit | ICR,
+        theme: str = "light",
+        use_mathtext: bool = True,
+        fold: int = DEFAULT_FOLD,
+    ) -> Figure:
+        """Draw the circuit or ICR on one matplotlib figure and return it.
 
         Args:
-            icr (Circuit | ICR): The circuit or ICR to be visualized.
-            theme (str): The theme to use for visualization. Default is "light".
-            dpi (int): The DPI (dots per inch) of the visualization. Default is 200.
-            use_mathtext (bool): When True, render labels with Matplotlib's built-in
-                Mathtext engine. Default is True.
+            icr: The circuit or ICR to draw.
+            theme: "light" or "dark".
+            use_mathtext: Render labels with Matplotlib's Mathtext engine.
+            fold: Layout units per row; longer circuits wrap onto further rows
+                of the same figure. ``-1`` draws a single row.
+
+        Returns:
+            The figure. It is removed from pyplot's figure list under inline
+            notebook backends so that returning it displays it once.
         """
+        if (
+            isinstance(fold, bool)
+            or not isinstance(fold, int)
+            or (fold <= 0 and fold != -1)
+        ):
+            raise ValueError("fold must be a positive integer or -1")
 
         if not isinstance(icr, Circuit) and not isinstance(icr, ICR):
             raise TypeError(
@@ -88,6 +133,7 @@ class MatplotlibVisualizer:
                 layer_per_qubit[q] = layer_idx + 1
 
         operations_with_positions = []
+        columns: list[tuple[float, float]] = []  # (left edge, width) per layer
         current_x = 0.5
 
         for layer in layers:
@@ -116,10 +162,10 @@ class MatplotlibVisualizer:
                     )
                     params = op.get("params")
                     if params:
-                        param_str = f"{params[0]:.2f}"
-                        label_for_width = f"{gate_label}_{{{param_str}}}"
                         calc_step = Plotter.operation_column_width_for_label(
-                            label_for_width, use_mathtext=use_mathtext
+                            gate_label,
+                            use_mathtext=use_mathtext,
+                            parameter=f"{params[0]:.2f}",
                         )
                         step = max(step, calc_step)
                     else:
@@ -136,118 +182,91 @@ class MatplotlibVisualizer:
                 max_step = max(max_step, step)
 
             x_pos = current_x + max_step / 2
+            columns.append((current_x, max_step))
             for op in layer:
                 operations_with_positions.append((op, x_pos))
 
             current_x += max_step
 
-        max_depth = current_x
-
-        break_point = 16
-
-        # Sort operations by x_pos to ensure they are drawn in order
-        operations_with_positions.sort(key=lambda item: item[1])
-
-        # Break the circuit into multiple parts if length is longer than break_point
-        max_x_pos = operations_with_positions[-1][1] if operations_with_positions else 0
-        num_chunks = (
-            int(max_x_pos // break_point) + 1 if operations_with_positions else 1
+        has_measurements = any(
+            op["operation_type"] == OperationType.MEASURE.value
+            for op, _ in operations_with_positions
         )
-        broken_circuits: list[Any] = [[] for _ in range(num_chunks)]
-        for op_pos in operations_with_positions:
-            op, x_pos = op_pos
-            chunk_idx = int(x_pos // break_point)
-            broken_circuits[chunk_idx].append(op_pos)
 
-        # Create plotter with calculated dimensions
-        x_offset = 0
-        for circs in broken_circuits:
-            operations_with_positions = circs
+        # Wrap whole columns: a row ends before the column that would cross
+        # fold, so no gate is split or pushed under the qubit labels.
+        row_starts = [columns[0][0] if columns else 0.5]
+        row_end = row_starts[0]
+        for left, width in columns:
+            if (
+                fold != -1
+                and left + width - row_starts[-1] > fold
+                and left > row_starts[-1]
+            ):
+                row_starts.append(left)
+            row_end = max(row_end, left + width)
+        row_bounds = row_starts[1:] + [row_end]
+        num_rows = len(row_starts)
+        rows: list[Any] = [[] for _ in range(num_rows)]
+        for op, x_pos in operations_with_positions:
+            row_index = sum(1 for start in row_starts[1:] if x_pos >= start)
+            rows[row_index].append((op, x_pos))
+        row_width = max(end - start for start, end in zip(row_starts, row_bounds))
+        break_point = row_width
 
-            current_width = min(break_point, max_depth)
-
+        fig, row_axes = plt.subplots(num_rows, 1, squeeze=False)
+        axes = list(row_axes[:, 0])
+        current_width = row_width
+        for ax, row, row_start in zip(axes, rows, row_starts):
             plotter = Plotter(
                 current_width,
                 icr.num_qubits,
                 break_point,
-                len(broken_circuits),
+                num_rows,
                 use_mathtext=use_mathtext,
+                ax=ax,
             )
             plotter.set_theme(theme)
 
-            # Draw wires
             plotter.draw_qubit_wires(0, current_width + 1, icr.num_qubits)
-            plotter.draw_clbit_wires(0, current_width + 1, icr.num_qubits + 1)
+            if has_measurements:
+                plotter.draw_clbit_wires(0, current_width + 1, icr.num_qubits + 1)
 
-            # Draw gates using the enhanced plotter methods
-            for op, x_pos in operations_with_positions:
-                if op["operation_type"] == OperationType.N_QUBIT_NON_PARAMETRIC.value:
-                    qubits = op["qubits"]
+            for op, x_pos in row:
+                MatplotlibVisualizer._draw_operation(
+                    plotter, op, x_pos - row_start + 0.5, icr.num_qubits
+                )
 
-                    gate_name = MatplotlibVisualizer._target_gate_label(op["gate_name"])
+        Plotter.fit_figure(fig, axes)
+        if "inline" in matplotlib.get_backend():
+            plt.close(fig)
+        return fig
 
-                    # Use the unified n_qubit_gate method
-                    plotter.draw_n_qubit_gate(x_pos - x_offset, qubits, gate_name)
-
-                elif op["operation_type"] == OperationType.N_QUBIT_PARAMETRIC.value:
-                    qubits = op["qubits"]
-                    params = op["params"]
-
-                    gate_name = MatplotlibVisualizer._target_gate_label(op["gate_name"])
-
-                    # Use the unified n_qubit_gate method with parameters
-                    plotter.draw_n_qubit_gate(
-                        x_pos - x_offset, qubits, gate_name, params
-                    )
-
-                elif op["operation_type"] == OperationType.SWAP.value:
-                    qubits = op["qubits"]
-                    if len(qubits) == 2:
-                        plotter.draw_swap(x_pos - x_offset, qubits[0], qubits[1])
-                    elif len(qubits) == 3:
-                        # Use the specialized controlled-swap method
-                        plotter.draw_controlled_swap(
-                            x_pos - x_offset, qubits[0], qubits[1], qubits[2]
-                        )
-                    else:
-                        # Multi-qubit swap (if ever implemented)
-                        plotter.draw_multi_qubit_gate(
-                            x_pos - x_offset, qubits, op["gate_name"]
-                        )
-
-                elif op["operation_type"] == OperationType.MEASURE.value:
-                    qubit = op["qubits"][0]
-                    clbit = op["clbits"][0] if "clbits" in op and op["clbits"] else 0
-                    plotter.draw_measure(x_pos - x_offset, qubit, icr.num_qubits, clbit)
-
-                elif op["operation_type"] == OperationType.BARRIER.value:
-                    barrier_qubits = op["qubits"]
-                    for q in barrier_qubits:
-                        plotter.draw_barrier(x_pos - x_offset, q)
-
-                elif op["operation_type"] == OperationType.OPERATION.value:
-                    # Use the multi_qubit_gate method for custom operations
-                    plotter.draw_multi_qubit_gate(
-                        x_pos - x_offset, op["qubits"], op["gate_name"]
-                    )
-
-            # Render at user-specified DPI as PNG but display at original size for sharpness
-            try:
-                import io
-                from IPython.display import display, Image
-                from PIL import Image as PILImage
-
-                buf = io.BytesIO()
-                plotter.fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-                buf.seek(0)
-                actual_width = PILImage.open(buf).width
-                buf.seek(0)
-                # Compute display width to maintain original figsize visual size
-                display_width = int(actual_width * 100 / dpi)
-                display(Image(data=buf.getvalue(), width=display_width))
-                plt.close(plotter.fig)
-            except ImportError:
-                plt.show()
-                plt.close()
-
-            x_offset += break_point
+    @staticmethod
+    def _draw_operation(
+        plotter: Plotter, op: dict[str, Any], x: float, num_qubits: int
+    ) -> None:
+        """Draw one serialized operation at horizontal position x."""
+        operation_type = op["operation_type"]
+        if operation_type == OperationType.N_QUBIT_NON_PARAMETRIC.value:
+            gate_name = MatplotlibVisualizer._target_gate_label(op["gate_name"])
+            plotter.draw_n_qubit_gate(x, op["qubits"], gate_name)
+        elif operation_type == OperationType.N_QUBIT_PARAMETRIC.value:
+            gate_name = MatplotlibVisualizer._target_gate_label(op["gate_name"])
+            plotter.draw_n_qubit_gate(x, op["qubits"], gate_name, op["params"])
+        elif operation_type == OperationType.SWAP.value:
+            qubits = op["qubits"]
+            if len(qubits) == 2:
+                plotter.draw_swap(x, qubits[0], qubits[1])
+            elif len(qubits) == 3:
+                plotter.draw_controlled_swap(x, qubits[0], qubits[1], qubits[2])
+            else:
+                plotter.draw_multi_qubit_gate(x, qubits, op["gate_name"])
+        elif operation_type == OperationType.MEASURE.value:
+            clbit = op["clbits"][0] if op.get("clbits") else 0
+            plotter.draw_measure(x, op["qubits"][0], num_qubits, clbit)
+        elif operation_type == OperationType.BARRIER.value:
+            for q in op["qubits"]:
+                plotter.draw_barrier(x, q)
+        elif operation_type == OperationType.OPERATION.value:
+            plotter.draw_multi_qubit_gate(x, op["qubits"], op["gate_name"])

@@ -1,9 +1,13 @@
+from typing import Any, cast
+
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import IPython.display as ipd
 import pytest
+from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 
 from qpiai_quantum.circuit import Circuit
 from qpiai_quantum.icr.circuitoperation import Operation
@@ -97,7 +101,8 @@ def test_circuit_show_forwards_mathtext_flag(monkeypatch):
     monkeypatch.setattr(MatplotlibVisualizer, "plot_icr", staticmethod(fake_plot_icr))
 
     circuit = Circuit(1)
-    circuit.show(theme="dark", dpi=144, use_mathtext=False)
+    with pytest.warns(DeprecationWarning, match="Circuit.draw"):
+        circuit.show(theme="dark", dpi=144, use_mathtext=False)
 
     assert captured["icr"] is circuit.icr
     assert captured["theme"] == "dark"
@@ -115,26 +120,82 @@ def test_visualizer_handles_fractional_operation_positions(monkeypatch):
 
     monkeypatch.setattr(ipd, "display", capture_display)
 
-    circuit.show(use_mathtext=True)
+    with pytest.warns(DeprecationWarning):
+        figure = circuit.show(use_mathtext=True)
 
     assert rendered
+    assert isinstance(figure, Figure)
 
 
-def test_operation_width_keeps_plain_text_rule():
-    # ThetaGate is 9 chars -> 4 * 0.5 + 5 * 0.2 = 3.0 units
-    assert Plotter.operation_width_for_label("ThetaGate") == pytest.approx(3.0 * 0.65)
+def _gate_label_fits(figure: Figure) -> list[tuple[str, float]]:
+    """Return (label, text width / box width) for every boxed gate label."""
+    figure.canvas.draw()
+    renderer = cast(Any, figure.canvas).get_renderer()
+    ratios = []
+    for ax in figure.axes:
+        boxes = [patch for patch in ax.patches if isinstance(patch, Rectangle)]
+        for text in ax.texts:
+            x, y = text.get_position()
+            for box in boxes:
+                point = ax.transData.transform((x, y))
+                if box.contains_point((float(point[0]), float(point[1]))):
+                    width = text.get_window_extent(renderer).width
+                    ratios.append(
+                        (text.get_text(), width / box.get_window_extent(renderer).width)
+                    )
+    return ratios
 
 
-def test_operation_width_compacts_mathtext_source():
+@pytest.mark.parametrize("num_qubits", [1, 4])
+def test_gate_labels_fit_their_boxes_at_any_circuit_size(num_qubits):
+    circuit = Circuit(num_qubits)
+    circuit.ry(0, -0.23)
+    circuit.p(0, -1.23)
+    circuit.rx(0, 12.57)
+    circuit.add_operation(Operation("ThetaGate", [0]))
+    ratios = _gate_label_fits(circuit.draw())
+    assert len(ratios) == 4
+    assert all(ratio < 1 for _, ratio in ratios), ratios
+
+
+def test_mathtext_label_is_narrower_than_its_source():
     mathtext_width = Plotter.operation_width_for_label(r"\theta_1", use_mathtext=True)
     raw_width = Plotter.operation_width_for_label(r"\theta_1", use_mathtext=False)
-
-    # mathtext evaluates to \theta (0.5) + _1 (0.35). units = 0.85 -> max(1.0) -> width = 0.65
-    assert mathtext_width == pytest.approx(0.65)
-    # raw \theta_1 processes \t, h, e, t, a, _, 1 (7 logical characters)
-    # 4 * 0.5 + 3 * 0.8 = 4.4 units -> width = 2.86
-    assert raw_width == pytest.approx(4.4 * 0.65)
     assert mathtext_width < raw_width
+
+
+def test_draw_returns_one_figure_and_saves_it(tmp_path):
+    circuit = build_sample_visualization_circuit()
+    path = tmp_path / "circuit.png"
+    figure = circuit.draw(filename=str(path), dpi=50)
+    assert isinstance(figure, Figure)
+    assert path.stat().st_size > 0
+
+
+@pytest.mark.parametrize(("fold", "rows"), [(4, 2), (2, 5), (-1, 1)])
+def test_long_circuits_wrap_into_rows_of_one_figure(fold, rows):
+    circuit = Circuit(1)
+    for _ in range(9):
+        circuit.h(0)
+    figure = circuit.draw(fold=fold)
+    assert len(figure.axes) == rows
+    assert figure.get_size_inches()[1] > 0
+
+
+@pytest.mark.parametrize("fold", [0, -2, 2.5, True])
+def test_draw_rejects_invalid_fold(fold):
+    with pytest.raises(ValueError, match="fold"):
+        Circuit(1).draw(fold=fold)
+
+
+@pytest.mark.parametrize("measure", [False, True])
+def test_classical_register_is_drawn_only_with_measurements(measure):
+    circuit = Circuit(2)
+    circuit.h(0)
+    if measure:
+        circuit.measure(0, 0)
+    labels = [text.get_text() for text in circuit.draw().axes[0].texts]
+    assert any(r"\mathrm{c}^" in label for label in labels) is measure
 
 
 def test_custom_operation_uses_shared_width_and_spacing_rule():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from qpiai_quantum.circuit import Circuit
-from qpiai_quantum.icr.circuitoperation import CircuitOperation, OperationType
+from qpiai_quantum.algorithms.opt.parameters import parameterize
+from qpiai_quantum.icr.circuitoperation import OperationType
 from .lattices import Lattice
 
 
@@ -10,15 +11,7 @@ def _add_pauli_xx_rotation(circuit: Circuit, u: int, v: int):
     circuit.h(v)
     circuit.cx(u, v)
 
-    # Parametric RZ
-    rz_op = CircuitOperation(
-        operation_type=OperationType.N_QUBIT_PARAMETRIC,
-        gate_name="rz",
-        qubits=[v],
-        params=[0.0],
-        clbits=[],
-    )
-    circuit.add_operation(rz_op)
+    circuit.rz(v, 0.0)
 
     circuit.cx(u, v)
     circuit.h(u)
@@ -33,14 +26,7 @@ def _add_pauli_yy_rotation(circuit: Circuit, u: int, v: int):
     circuit.h(v)
     circuit.cx(u, v)
 
-    rz_op = CircuitOperation(
-        operation_type=OperationType.N_QUBIT_PARAMETRIC,
-        gate_name="rz",
-        qubits=[v],
-        params=[0.0],
-        clbits=[],
-    )
-    circuit.add_operation(rz_op)
+    circuit.rz(v, 0.0)
 
     circuit.cx(u, v)
     circuit.h(u)
@@ -53,14 +39,7 @@ def _add_pauli_zz_rotation(circuit: Circuit, u: int, v: int):
     """Apply e^(-i * theta * Z_u Z_v) using parameterized Rz."""
     circuit.cx(u, v)
 
-    rz_op = CircuitOperation(
-        operation_type=OperationType.N_QUBIT_PARAMETRIC,
-        gate_name="rz",
-        qubits=[v],
-        params=[0.0],
-        clbits=[],
-    )
-    circuit.add_operation(rz_op)
+    circuit.rz(v, 0.0)
 
     circuit.cx(u, v)
 
@@ -104,8 +83,8 @@ def heisenberg_hva_ansatz(lattice: Lattice, layers: int = 1) -> Circuit:
     # Every RZ introduced above is an adjustable HVA angle. Declare this
     # explicitly; numeric placeholders alone are fixed in the solver API.
     parameter_index = 0
-    for operation in circuit.icr.evolve:
+    for operation_index, operation in enumerate(circuit.icr.evolve):
         if operation.operation_type == OperationType.N_QUBIT_PARAMETRIC:
-            operation.parameter_index = parameter_index
+            parameterize(circuit, parameter_index, operation_index=operation_index)
             parameter_index += 1
     return circuit

@@ -50,7 +50,12 @@ class QuantumAlgorithm(ABC):
             )
         plot = plot.lower()
         if plot == "circuit":
-            self.circuit.show()
+            from qpiai_quantum.visualization.matplotlib_visualizer.visualizer import (
+                MatplotlibVisualizer,
+            )
+
+            MatplotlibVisualizer.plot_icr(self.circuit)
+
         elif plot in ["histogram", "probabilities", "state", "counts"]:
             if result is None:
                 shots = kwargs.get("shots", 1024)

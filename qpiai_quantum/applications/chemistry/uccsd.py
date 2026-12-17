@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from qpiai_quantum.circuit import Circuit
-from qpiai_quantum.icr.circuitoperation import CircuitOperation, OperationType
+from qpiai_quantum.algorithms.opt.parameters import parameterize
 from .mappers import FermionOperator, jordan_wigner, bravyi_kitaev
 
 
@@ -41,16 +41,8 @@ def _add_parameterized_pauli_rotation(
     # i*c*P, exp(theta*i*c*P) is implemented by Rz(-2*c*theta) after the
     # basis change and parity computation. All Pauli rotations belonging to
     # one excitation share the same logical parameter index.
-    rz_op = CircuitOperation(
-        operation_type=OperationType.N_QUBIT_PARAMETRIC,
-        gate_name="rz",
-        qubits=[target_qubit],
-        params=[0.0],  # Placeholder, will be replaced by VQESolver during run()
-        clbits=[],
-        parameter_index=param_idx,
-        parameter_scale=-2.0 * coeff_imag,
-    )
-    circuit.add_operation(rz_op)
+    circuit.rz(target_qubit, 0.0)
+    parameterize(circuit, param_idx, scale=-2.0 * coeff_imag)
 
     # 4. Uncompute CNOT chain
     for idx in reversed(range(len(qubits) - 1)):

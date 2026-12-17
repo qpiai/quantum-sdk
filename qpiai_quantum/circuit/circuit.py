@@ -12,6 +12,7 @@ from ..simulator import StatevectorSimulator
 if TYPE_CHECKING:
     from ..jobmanager.job_result import JobResult
     from ..results.base_result import BaseQuantumResult
+    from matplotlib.figure import Figure
 
 
 def _map_device_name_to_method(device_name: str) -> str:
@@ -1008,13 +1009,64 @@ class Circuit:
 
         return QASM2.generate(self)
 
-    def show(self, theme: str = "light", dpi: int = 200, use_mathtext: bool = True):
-        """Render the circuit with the matplotlib visualizer."""
+    def draw(
+        self,
+        filename: str | None = None,
+        fold: int = 16,
+        theme: str = "light",
+        dpi: int = 200,
+        use_mathtext: bool = True,
+    ) -> "Figure":
+        """Draw the circuit with matplotlib and return the figure.
+
+        In a notebook, a returned figure is displayed once; in a script it is
+        only created, so it can be saved or shown on demand.
+
+        Args:
+            filename: If given, also save the drawing to this path. The format
+                follows the file extension (for example ``.png``, ``.svg``,
+                ``.pdf``).
+            fold: Layout units per row. Longer circuits wrap onto further rows
+                of the same figure; ``-1`` draws a single row.
+            theme: "light" or "dark".
+            dpi: Resolution used when saving to ``filename``.
+            use_mathtext: Render labels with Matplotlib's Mathtext engine.
+
+        Returns:
+            The matplotlib figure.
+        """
         from qpiai_quantum.visualization.matplotlib_visualizer.visualizer import (
             MatplotlibVisualizer,
         )
 
-        MatplotlibVisualizer.plot_icr(
+        figure = MatplotlibVisualizer.draw_icr(
+            self.icr, theme=theme, use_mathtext=use_mathtext, fold=fold
+        )
+        if filename is not None:
+            figure.savefig(filename, dpi=dpi, bbox_inches="tight")
+        return figure
+
+    def show(
+        self, theme: str = "light", dpi: int = 200, use_mathtext: bool = True
+    ) -> "Figure":
+        """Display the circuit drawing and return the figure.
+
+        .. deprecated:: Use :meth:`draw`, which returns the figure without
+           displaying it, so it also works in scripts.
+        """
+        import warnings
+
+        from qpiai_quantum.visualization.matplotlib_visualizer.visualizer import (
+            MatplotlibVisualizer,
+        )
+
+        warnings.warn(
+            "Circuit.show() is deprecated; use Circuit.draw(), which returns the "
+            "figure (displayed automatically as a notebook cell's last line).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return MatplotlibVisualizer.plot_icr(
             self.icr, theme=theme, dpi=dpi, use_mathtext=use_mathtext
         )
 

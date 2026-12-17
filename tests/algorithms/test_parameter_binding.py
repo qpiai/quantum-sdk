@@ -303,10 +303,11 @@ def test_matter_and_chemistry_builders_keep_their_logical_angles() -> None:
         "suggested_initial_point": [0.0, 0.0, 0.0]
     }
     for original, actual in zip(chemistry.icr.evolve, numeric.icr.evolve):
-        if original.parameter_index is not None:
-            assert actual.params == pytest.approx(
-                [original.parameter_scale * values[original.parameter_index]]
-            )
+        binding = original.parameter_bindings.get(0)
+        if binding is not None:
+            index, scale, offset = binding
+            assert actual.gate_name == "RZ"
+            assert actual.params == pytest.approx([scale * values[index] + offset])
         else:
             assert actual.to_json() == original.to_json()
 

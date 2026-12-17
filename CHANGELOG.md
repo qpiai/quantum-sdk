@@ -13,12 +13,22 @@ they are always listed under **Breaking**.
 - `StatevectorSimulator.PARALLEL_MIN_QUBITS` (default 14) and
   `StatevectorSimulator.MAX_THREADS` (default `None`, no limit) control
   multi-threaded gate kernels.
+- `Circuit.draw(filename=None, fold=16, ...)` draws the circuit with matplotlib
+  and returns one figure; long circuits wrap onto further rows of it. In a
+  notebook the figure is displayed once; in a script it can be saved or
+  shown on demand.
 
 ### Changed
 
 - `VQESolver` runs Adam with `learning_rate=0.01` unless `run()` is given
   `learning_rate`. At 0.001, each angle could move only about 0.1 rad in the
   default 100 iterations.
+- `Circuit.show()` is deprecated in favour of `Circuit.draw()`; it still
+  displays the drawing and now returns the figure.
+- Circuit drawings use a fixed scale, so gates have the same size whatever the
+  number of qubits.
+- `uccsd_ansatz` and the matter HVA builders create their rotations with
+  `circuit.rz()`, so the gates are named `RZ` like other rotations.
 
 ### Fixed
 
@@ -36,6 +46,9 @@ they are always listed under **Breaking**.
   with more threads than Numba's own count.
 - The local simulator no longer reports deep pure circuits as mixed because of
   floating-point drift; a single branch is always pure.
+- Gate boxes are sized from the rendered label, so parameter labels no longer
+  run over the box edges.
+- The classical register is drawn only when the circuit measures into it.
 
 ### Security
 

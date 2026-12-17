@@ -2,8 +2,13 @@ import matplotlib.pyplot as plt
 import matplotlib.patheffects as path_effects
 from matplotlib.patches import Rectangle, Circle, Arc
 import numpy as np
-from typing import Optional
+from typing import Any, Optional, cast
 import re
+from matplotlib.axes import Axes
+from matplotlib.backends.backend_agg import RendererAgg
+from matplotlib.figure import Figure
+from matplotlib.cbook import is_math_text
+from matplotlib.font_manager import FontProperties
 
 
 class Plotter:
@@ -28,137 +33,51 @@ class Plotter:
     STANDARD_COLUMN_WIDTH = 1.1
     CUSTOM_OPERATION_PADDING = 0.2
 
-    @staticmethod
-    def _extract_math_group(text: str, start: int) -> tuple[str, int]:
-        """Extract a single Mathtext token or grouped expression starting at start."""
-        if start >= len(text):
-            return "", start
+    INCHES_PER_UNIT = 0.65
+    """Drawing scale: one layout unit is this many inches for every circuit.
 
-        if text[start] != "{":
-            return text[start], start + 1
-
-        depth = 0
-        index = start
-        while index < len(text):
-            char = text[index]
-            if char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-                if depth == 0:
-                    return text[start + 1 : index], index + 1
-            index += 1
-
-        return text[start + 1 :], len(text)
+    Gate labels are set in points, so boxes measured in layout units only
+    fit their labels if the scale between the two is fixed.
+    """
+    GATE_FONT_SIZE = 13
+    LABEL_PADDING = 0.25
+    MIN_OPERATION_WIDTH = 0.65
+    _MEASURING_RENDERER = RendererAgg(1, 1, 72)  # 72 dpi: one pixel per point
 
     @staticmethod
-    def _plain_text_units(text: str, font_scale: float = 1.0) -> float:
-        """Estimate visible width for a plain text fragment with length penalty."""
-        units = 0.0
-        char_count = 0
-        index = 0
-        while index < len(text):
-            char = text[index]
-            is_space = False
-
-            if char == "\\" and index + 1 < len(text):
-                escaped = text[index + 1]
-                is_space = escaped.isspace()
-                index += 2
-            elif char not in "{}":
-                is_space = char.isspace()
-                index += 1
-            else:
-                index += 1
-                continue
-
-            if is_space:
-                units += 0.3 * font_scale
-            else:
-                char_width = 0.5 if char_count < 4 else 0.8
-                units += char_width * font_scale
-                char_count += 1
-
-        return units
+    def _text_width_units(text: str, fontsize: float) -> float:
+        """Return the rendered width of text in layout units."""
+        width, _, _ = Plotter._MEASURING_RENDERER.get_text_width_height_descent(
+            text, FontProperties(size=fontsize), ismath=is_math_text(text)
+        )
+        return width / 72 / Plotter.INCHES_PER_UNIT
 
     @staticmethod
-    def _label_units_for_width(label: str, use_mathtext: bool = True) -> float:
-        """Estimate visible label width, compacting Mathtext control syntax."""
-        normalized = label.strip()
-        if not normalized:
-            return 1.0
+    def operation_width_for_label(
+        label: str, use_mathtext: bool = True, parameter: str | None = None
+    ) -> float:
+        """Return the box width that fits the label as it will be drawn.
 
-        if not use_mathtext:
-            return Plotter._plain_text_units(normalized)
-
-        units = 0.0
-        char_count = 0
-        index = 0
-        while index < len(normalized):
-            char = normalized[index]
-
-            if char == "\\":
-                command_end = index + 1
-                while (
-                    command_end < len(normalized) and normalized[command_end].isalpha()
-                ):
-                    command_end += 1
-
-                if command_end > index + 1:
-                    command = normalized[index + 1 : command_end]
-                    if command == "mathrm" and command_end < len(normalized):
-                        token, index = Plotter._extract_math_group(
-                            normalized, command_end
-                        )
-                        units += Plotter._plain_text_units(token)
-                        continue
-                    if command == "sqrt" and command_end < len(normalized):
-                        token, index = Plotter._extract_math_group(
-                            normalized, command_end
-                        )
-                        units += 1.2 + 0.35 * Plotter._plain_text_units(token)
-                        continue
-                    char_width = 0.5 if char_count < 4 else 0.8
-                    units += char_width
-                    char_count += 1
-                    index = command_end
-                    continue
-
-                char_width = 0.5 if char_count < 4 else 0.8
-                units += char_width
-                char_count += 1
-                index = min(len(normalized), index + 2)
-                continue
-
-            if char in "_^":
-                token, index = Plotter._extract_math_group(normalized, index + 1)
-                units += max(0.25, 0.25 * Plotter._plain_text_units(token))
-                continue
-
-            if char not in "{}":
-                if char.isspace():
-                    units += 0.3
-                else:
-                    char_width = 0.5 if char_count < 4 else 0.2
-                    units += char_width
-                    char_count += 1
-            index += 1
-
-        return max(1.0, units)
-
-    @staticmethod
-    def operation_width_for_label(label: str, use_mathtext: bool = True) -> float:
-        """Return the width used to lay out and draw a custom operation box."""
-        units = Plotter._label_units_for_width(label, use_mathtext=use_mathtext)
-        return max(0.65, units * 0.65)
+        Args:
+            label: Gate or operation label.
+            use_mathtext: Whether labels are rendered with Mathtext.
+            parameter: Formatted parameter shown as a subscript, if any.
+        """
+        text = (
+            Plotter.format_label(label, use_mathtext)
+            if parameter is None
+            else Plotter.format_parametric_label(label, parameter, use_mathtext)
+        )
+        measured = Plotter._text_width_units(text, Plotter.GATE_FONT_SIZE)
+        return max(Plotter.MIN_OPERATION_WIDTH, measured + Plotter.LABEL_PADDING)
 
     @staticmethod
     def operation_column_width_for_label(
-        label: str, use_mathtext: bool = True
+        label: str, use_mathtext: bool = True, parameter: str | None = None
     ) -> float:
-        """Return the horizontal span a custom operation occupies in the layout."""
+        """Return the horizontal span a labelled box occupies in the layout."""
         return (
-            Plotter.operation_width_for_label(label, use_mathtext=use_mathtext)
+            Plotter.operation_width_for_label(label, use_mathtext, parameter)
             + Plotter.CUSTOM_OPERATION_PADDING
         )
 
@@ -170,7 +89,13 @@ class Plotter:
         num_broken_circuit,
         scale=1,
         use_mathtext: bool = True,
+        ax: Axes | None = None,
     ):
+        """Prepare a drawing surface.
+
+        Args:
+            ax: Axes to draw on. A new figure is created when omitted.
+        """
         self.theme = "light"
         self.max_depth = max_depth
         self.num_qubits = num_qubits
@@ -185,7 +110,7 @@ class Plotter:
         self.gate_linewidth = 1.2
         self.control_linewidth = 1.2
         self.connector_linewidth = 1.2
-        self.gate_font_size = 13
+        self.gate_font_size = self.GATE_FONT_SIZE
         self.gate_text_stroke_width = 0.05
 
         self.lightStyleOptions = {
@@ -265,9 +190,9 @@ class Plotter:
         # }
 
         self.fig_width = self.break_point + 1 * self.scale
-        self.fig_height = self.num_qubits * self.num_broken_circuit * self.scale
+        self.fig_height = self.num_qubits * self.scale
 
-        self._initialize_figure()
+        self._initialize_figure(ax)
 
     def _gate_text_options(self, color: str) -> dict:
         """Return shared text options for symbols drawn inside gates."""
@@ -283,9 +208,15 @@ class Plotter:
             ],
         }
 
-    def _initialize_figure(self):
-        """Initialize the figure and axes."""
-        self.fig, self.ax = plt.subplots(figsize=(self.fig_width, self.fig_height))
+    def _initialize_figure(self, ax: Axes | None = None):
+        """Initialize the figure and axes, or style the given axes."""
+        self.fig: Figure
+        self.ax: Any
+        if ax is None:
+            self.fig, self.ax = plt.subplots(figsize=(self.fig_width, self.fig_height))
+        else:
+            self.ax = ax
+            self.fig = cast(Figure, ax.figure)
 
         self.ax.set_facecolor(self.styleOptions["bg_color"])
         self.ax.spines["top"].set_visible(False)
@@ -302,7 +233,8 @@ class Plotter:
             self.lightStyleOptions if self.theme == "light" else self.darkStyleOptions
         )
 
-    def _mathtext_expression(self, label: str) -> str:
+    @staticmethod
+    def _mathtext_expression(label: str) -> str:
         normalized = label.strip()
 
         if normalized.startswith("$") and normalized.endswith("$"):
@@ -335,7 +267,8 @@ class Plotter:
         safe_label = safe_label.replace(" ", r"\ ")
         return rf"\mathrm{{{safe_label}}}"
 
-    def _plain_unicode_label(self, label: str) -> str | None:
+    @staticmethod
+    def _plain_unicode_label(label: str) -> str | None:
         """Return an upright plain-text label for simple Greek Mathtext labels."""
         normalized = label.strip()
         greek_replacements = {
@@ -360,22 +293,60 @@ class Plotter:
 
         return None
 
-    def _format_label(self, label: str) -> str:
-        if not self.use_mathtext or not label:
+    @staticmethod
+    def format_label(label: str, use_mathtext: bool = True) -> str:
+        """Return the text drawn for a gate or wire label."""
+        if not use_mathtext or not label:
             return label
-        plain_label = self._plain_unicode_label(label)
+        plain_label = Plotter._plain_unicode_label(label)
         if plain_label is not None:
             return plain_label
-        return f"${self._mathtext_expression(label)}$"
+        return f"${Plotter._mathtext_expression(label)}$"
+
+    @staticmethod
+    def format_parametric_label(
+        label: str, parameter: str, use_mathtext: bool = True
+    ) -> str:
+        """Return the text drawn for a gate label with a parameter subscript."""
+        if not use_mathtext:
+            return f"${label}_{{{parameter}}}$"
+        return f"${Plotter._mathtext_expression(label)}_{{{parameter}}}$"
+
+    def _format_label(self, label: str) -> str:
+        return self.format_label(label, self.use_mathtext)
 
     def _format_parametric_label(self, label: str, parameter: str) -> str:
-        if not self.use_mathtext:
-            return f"${label}_{{{parameter}}}$"
-        return f"${self._mathtext_expression(label)}_{{{parameter}}}$"
+        return self.format_parametric_label(label, parameter, self.use_mathtext)
 
-    def operation_width(self, label: str) -> float:
-        """Return the width used to lay out and draw a custom operation box."""
-        return self.operation_width_for_label(label, use_mathtext=self.use_mathtext)
+    def operation_width(self, label: str, parameter: str | None = None) -> float:
+        """Return the box width that fits the label as this plotter draws it."""
+        return self.operation_width_for_label(label, self.use_mathtext, parameter)
+
+    @staticmethod
+    def fit_figure(fig: Figure, axes: list[Axes], row_gap: float = 0.3) -> None:
+        """Give stacked rows common limits and one layout unit INCHES_PER_UNIT inches.
+
+        Args:
+            fig: Figure holding the rows.
+            axes: Row axes, top to bottom.
+            row_gap: Space between rows as a fraction of a row's height.
+        """
+        for ax in axes:
+            ax.autoscale_view()
+        x_min = min(ax.get_xlim()[0] for ax in axes)
+        x_max = max(ax.get_xlim()[1] for ax in axes)
+        y_min = min(ax.get_ylim()[0] for ax in axes)
+        y_max = max(ax.get_ylim()[1] for ax in axes)
+        for ax in axes:
+            ax.set_xlim(x_min, x_max)
+            ax.set_ylim(y_min, y_max)
+        rows = len(axes)
+        row_height = (y_max - y_min) * Plotter.INCHES_PER_UNIT
+        fig.set_size_inches(
+            (x_max - x_min) * Plotter.INCHES_PER_UNIT,
+            row_height * (rows + (rows - 1) * row_gap),
+        )
+        fig.subplots_adjust(left=0, right=1, bottom=0, top=1, hspace=row_gap)
 
     def operation_column_width(self, label: str) -> float:
         """Return the horizontal span a custom operation occupies in the layout."""
@@ -475,8 +446,7 @@ class Plotter:
 
     def draw_one_qubit_parametric(self, x, y, label, parameter):
         """Draw parametric single qubit gate."""
-        raw_label_for_width = f"{label}_{{{parameter}}}"
-        width = self.operation_width(raw_label_for_width)
+        width = self.operation_width(label, parameter)
         width = max(self.min_gate_width, width)
         x_start = x - width / 2
         height = self.single_gate_height
@@ -573,8 +543,7 @@ class Plotter:
         )
 
         # Draw target as a wider rectangle
-        raw_label_for_width = f"{label}_{{{parameter}}}"
-        width = self.operation_width(raw_label_for_width)
+        width = self.operation_width(label, parameter)
         width = max(0.9, width)
 
         rect = Rectangle(
