@@ -8,6 +8,8 @@ they are always listed under **Breaking**.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
 ### Breaking
 
 - **`result.statevector` is a flat complex NumPy array** of length `2**n`, for
