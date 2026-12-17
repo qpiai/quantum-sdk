@@ -302,7 +302,9 @@
     "tolist",
     "Hamiltonians",
     "inplace",
-    "ufunc"
+    "ufunc",
+    "pqii",
+    "piiq"
   ],
   "ignorePaths": [
     "node_modules/**",

@@ -11,6 +11,11 @@ from qpiai_quantum.applications.chemistry import (
     MolecularDriver,
     uccsd_ansatz,
 )
+from qpiai_quantum.applications.chemistry.drivers import (
+    MolecularProperties,
+    _fold_core,
+    _spin_orbital_integrals,
+)
 from qpiai_quantum.algorithms.opt.solvers.vqe import VQESolver, VQEResult
 from qpiai_quantum.algorithms.opt.parameters import bind_parameters
 from qpiai_quantum.simulator.statevector import StatevectorSimulator
@@ -32,10 +37,14 @@ def test_fallback_requires_exact_molecular_configuration(configuration):
             MolecularDriver(**configuration).run()
 
 
-@pytest.mark.parametrize("geometry", ["H2", "LiH"])
-def test_fallback_hamiltonian_is_hermitian(geometry):
+@pytest.mark.parametrize(
+    "geometry, arguments",
+    [("H2", {}), ("LiH", {"active_electrons": 2, "active_orbitals": 2})],
+)
+def test_fallback_hamiltonian_is_hermitian(geometry, arguments):
+    # The precomputed LiH covers only its 2-electron, 2-orbital active space.
     with patch.dict(sys.modules, {"pyscf": None}):
-        properties = MolecularDriver(geometry=geometry).run()
+        properties = MolecularDriver(geometry=geometry, **arguments).run()
     terms = jordan_wigner(properties.get_fermionic_hamiltonian())
     matrix = _qubit_hamiltonian_matrix(terms, properties.n_orbitals)
     np.testing.assert_allclose(matrix, matrix.conj().T, atol=1e-12)
@@ -138,6 +147,201 @@ class TestChemistryModule(unittest.TestCase):
                     geometry="He 0 0 0",
                     basis="sto-3g",
                 ).run()
+
+    def test_molecular_driver_fallback_lih_needs_its_active_space(self):
+        # The offline LiH data covers only 2 electrons in 2 orbitals above the
+        # frozen Li 1s; the default request means all 6 orbitals.
+        with patch.dict(sys.modules, {"pyscf": None}):
+            with self.assertRaisesRegex(
+                ImportError, "active_electrons=2 and active_orbitals=2"
+            ):
+                MolecularDriver(geometry="LiH").run()
+            with self.assertRaisesRegex(ImportError, "5 orbitals with 1 frozen"):
+                MolecularDriver(geometry="LiH", active_electrons=2).run()
+            properties = MolecularDriver(
+                geometry="Li 0 0 0; H 0 0 1.596",
+                active_electrons=2,
+                active_orbitals=2,
+            ).run()
+            single_orbital = MolecularDriver(
+                geometry="LiH", active_electrons=2, active_orbitals=1
+            ).run()
+
+        self.assertEqual(properties.n_electrons, 2)
+        self.assertEqual(properties.n_orbitals, 4)
+        self.assertEqual(properties.hf_state, [1, 1, 0, 0])
+        self.assertAlmostEqual(properties.nuclear_repulsion_energy, 0.99469, places=5)
+        self.assertAlmostEqual(
+            properties.nuclear_repulsion_energy + properties.core_energy,
+            -6.80318181,
+        )
+
+        terms = jordan_wigner(properties.get_fermionic_hamiltonian())
+        matrix = _qubit_hamiltonian_matrix(terms, properties.n_orbitals)
+        self.assertAlmostEqual(matrix[3, 3].real, properties.hf_energy, places=7)
+        two_electron_basis = [index for index in range(16) if index.bit_count() == 2]
+        lowest = np.linalg.eigvalsh(
+            matrix[np.ix_(two_electron_basis, two_electron_basis)]
+        )[0]
+        # PySCF CASCI for the same active space; the full-space FCI energy is
+        # -7.88238699, so a lower value would be unphysical.
+        self.assertAlmostEqual(lowest, -7.86225484, places=7)
+
+        # One active orbital holding both electrons is the Hartree-Fock
+        # determinant itself.
+        self.assertEqual(single_orbital.n_orbitals, 2)
+        terms = jordan_wigner(single_orbital.get_fermionic_hamiltonian())
+        matrix = _qubit_hamiltonian_matrix(terms, single_orbital.n_orbitals)
+        self.assertAlmostEqual(matrix[3, 3].real, properties.hf_energy, places=7)
+
+    def test_molecular_driver_fallback_h2_active_space_arguments(self):
+        with patch.dict(sys.modules, {"pyscf": None}):
+            full = MolecularDriver(geometry="H2").run()
+            same = MolecularDriver(
+                geometry="H2", active_electrons=2, active_orbitals=2
+            ).run()
+            all_electrons = MolecularDriver(geometry="H2", active_electrons=2).run()
+
+        for properties in (same, all_electrons):
+            np.testing.assert_allclose(
+                properties.one_body_integrals, full.one_body_integrals
+            )
+            np.testing.assert_allclose(
+                properties.two_body_integrals, full.two_body_integrals
+            )
+            self.assertEqual(properties.core_energy, 0.0)
+
+    def test_molecular_driver_rejects_impossible_active_spaces(self):
+        cases = [
+            ({"active_electrons": 1}, "odd number"),
+            ({"active_electrons": 3}, "between 1 and the molecule's 2 electrons"),
+            ({"active_orbitals": 3}, "between 1 and the 2 orbitals"),
+            ({"active_electrons": 2, "active_orbitals": 0}, "between 1 and the 2"),
+        ]
+        with patch.dict(sys.modules, {"pyscf": None}):
+            for arguments, message in cases:
+                with self.subTest(arguments=arguments):
+                    with self.assertRaisesRegex(ValueError, message):
+                        MolecularDriver(geometry="H2", **arguments).run()
+            with self.assertRaisesRegex(ValueError, "too few"):
+                MolecularDriver(
+                    geometry="LiH", active_electrons=4, active_orbitals=1
+                ).run()
+
+    def test_folded_core_reproduces_full_hamiltonian(self):
+        # With the core spin-orbitals filled and dropped orbitals empty, the
+        # full Hamiltonian and the folded active-space Hamiltonian must agree
+        # on every active-space state, for any valid integrals.
+        rng = np.random.default_rng(11)
+        n = 4
+        h1 = rng.normal(size=(n, n))
+        h1 = (h1 + h1.T) / 2
+        eri = rng.normal(size=(n, n, n, n))
+        eri = (
+            sum(
+                eri.transpose(order)
+                for order in [
+                    (0, 1, 2, 3),
+                    (1, 0, 2, 3),
+                    (0, 1, 3, 2),
+                    (1, 0, 3, 2),
+                    (2, 3, 0, 1),
+                    (3, 2, 0, 1),
+                    (2, 3, 1, 0),
+                    (3, 2, 1, 0),
+                ]
+            )
+            / 8
+        )
+
+        def hamiltonian_matrix(
+            h1_spatial: np.ndarray, eri_spatial: np.ndarray, constant: float
+        ) -> np.ndarray:
+            one_body, two_body = _spin_orbital_integrals(h1_spatial, eri_spatial)
+            n_spin = one_body.shape[0]
+            properties = MolecularProperties(
+                n_electrons=0,
+                n_orbitals=n_spin,
+                nuclear_repulsion_energy=0.5,
+                hf_energy=0.0,
+                hf_state=[0] * n_spin,
+                one_body_integrals=one_body,
+                two_body_integrals=two_body,
+                core_energy=constant,
+            )
+            terms = jordan_wigner(properties.get_fermionic_hamiltonian())
+            return _qubit_hamiltonian_matrix(terms, n_spin)
+
+        full = hamiltonian_matrix(h1, eri, 0.0)
+        for core, active in [([0], [1, 2, 3]), ([0], [1, 2]), ([0, 1], [2])]:
+            with self.subTest(core=core, active=active):
+                core_energy, h1_active, eri_active = _fold_core(h1, eri, core, active)
+                reduced = hamiltonian_matrix(h1_active, eri_active, core_energy)
+                core_bits = sum(3 << (2 * orbital) for orbital in core)
+                embed = [
+                    core_bits
+                    | sum(
+                        ((index >> (2 * k + spin)) & 1) << (2 * orbital + spin)
+                        for k, orbital in enumerate(active)
+                        for spin in range(2)
+                    )
+                    for index in range(2 ** (2 * len(active)))
+                ]
+                np.testing.assert_allclose(
+                    reduced, full[np.ix_(embed, embed)], atol=1e-10
+                )
+
+    @pytest.mark.skipif(
+        __import__("importlib").util.find_spec("pyscf") is None,
+        reason="PySCF is not installed",
+    )
+    def test_pyscf_active_space_matches_casci(self):
+        from pyscf import gto, mcscf, scf
+
+        cases = [
+            ("Li 0 0 0; H 0 0 1.596", {"active_electrons": 2, "active_orbitals": 3}),
+            # Li 1s frozen, every higher orbital kept.
+            ("Li 0 0 0; H 0 0 1.596", {"active_electrons": 2}),
+            ("Li 0 0 0; H 0 0 1.596", {"active_electrons": 2, "active_orbitals": 2}),
+            # Na 1s frozen, 6 orbitals kept above it.
+            ("Na 0 0 0; H 0 0 1.887", {"active_electrons": 10, "active_orbitals": 6}),
+            (
+                "O 0 0 0; H 0 0.757 0.587; H 0 -0.757 0.587",
+                {"active_electrons": 4, "active_orbitals": 4},
+            ),
+        ]
+        for geometry, arguments in cases:
+            with self.subTest(geometry=geometry, arguments=arguments):
+                properties = MolecularDriver(geometry=geometry, **arguments).run()
+                mol = gto.M(atom=geometry, basis="sto-3g", verbose=0)
+                mf = scf.RHF(mol).run()
+                n_active = properties.n_orbitals // 2
+                casci = mcscf.CASCI(mf, n_active, properties.n_electrons)
+                h1_eff, core_constant = casci.get_h1eff()
+                # Separate SCF runs may rotate degenerate orbitals, so compare
+                # the rotation-invariant spectrum of the one-body matrix.
+                np.testing.assert_allclose(
+                    np.linalg.eigvalsh(properties.one_body_integrals[::2, ::2]),
+                    np.linalg.eigvalsh(h1_eff),
+                    atol=1e-8,
+                )
+                self.assertAlmostEqual(
+                    properties.nuclear_repulsion_energy + properties.core_energy,
+                    core_constant,
+                    places=8,
+                )
+
+                if properties.n_orbitals > 12:
+                    continue
+                terms = jordan_wigner(properties.get_fermionic_hamiltonian())
+                matrix = _qubit_hamiltonian_matrix(terms, properties.n_orbitals)
+                basis = [
+                    index
+                    for index in range(2**properties.n_orbitals)
+                    if index.bit_count() == properties.n_electrons
+                ]
+                lowest = np.linalg.eigvalsh(matrix[np.ix_(basis, basis)])[0]
+                self.assertAlmostEqual(lowest, casci.kernel()[0], places=7)
 
     def test_h2_hamiltonian_matches_same_basis_fci_reference(self):
         properties = MolecularDriver(geometry="H2", basis="sto-3g").run()

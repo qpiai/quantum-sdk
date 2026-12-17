@@ -54,6 +54,12 @@ they are always listed under **Breaking**.
     the circuit.
   - Two different parameters with the same name in one circuit raise
     `ValueError`.
+- **`MolecularDriver("lih").run()` without PySCF raises `ImportError`**
+  instead of returning a 4-qubit model. The precomputed LiH covers only 2
+  electrons in 2 orbitals above the frozen Li 1s, while the same call with
+  PySCF gives all 12 qubits, so results differed by machine. Pass
+  `active_electrons=2, active_orbitals=2` to use the precomputed data; with
+  PySCF that request gives the same 4-qubit model.
 
 ### Added
 
@@ -89,6 +95,16 @@ they are always listed under **Breaking**.
 - QAOA's `parameter_shift` gradient (and `gradient_method="auto"`) works with
   custom mixers whose template builds from RX, RY, RZ, RXX, RYY or RZZ gates,
   not only the built-in ones, and with formulas that use several parameters.
+- **Active space in `MolecularDriver`.** `active_electrons` and
+  `active_orbitals` keep only the orbitals near the Fermi level: the
+  electrons not active fill the lowest orbitals as a frozen core, and higher
+  orbitals beyond `active_orbitals` are dropped. Frozen electrons enter the
+  Hamiltonian as the new `MolecularProperties.core_energy` and a fixed
+  one-body potential. To freeze inner shells, pass
+  `active_electrons = n_electrons - 2 * n_core_orbitals`. LiH in STO-3G goes
+  from 12 qubits (UCCSD: 92 parameters, 15,108 gates) to 10 with Li 1s frozen,
+  `active_electrons=2` (24, 3,154), or 4 with 2 electrons in 2 orbitals
+  (3, 198).
 
 ### Changed
 
@@ -144,6 +160,14 @@ they are always listed under **Breaking**.
   angles marked with `parameterize()`, which would have given a zero gradient
   for them. A formula inside a controlled gate or a composite body is now
   refused instead of being skipped.
+- **The precomputed LiH was missing 8 of its 16 two-electron integrals**
+  (the `(00|01)` and `(01|11)` families), so its lowest energy was -7.8868
+  Hartree, below the exact full-space value of -7.8824. With them restored it
+  is -7.86225, matching PySCF for the same active space.
+- **The precomputed LiH reported `nuclear_repulsion_energy = -6.80`**, the
+  sum of nuclear repulsion and frozen core energy. It now reports the nuclear
+  repulsion (0.995 Hartree) and puts -7.798 Hartree in `core_energy`; the
+  Hamiltonian is unchanged.
 
 ### Security
 
