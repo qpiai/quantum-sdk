@@ -8,6 +8,10 @@ they are always listed under **Breaking**.
 
 ## [Unreleased]
 
+### Security
+
+- tornado updated to 6.6.1 and filelock to 4.3.0.
+
 ## [0.8.0] - 2026-11-05
 
 ### Breaking

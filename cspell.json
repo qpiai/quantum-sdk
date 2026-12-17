@@ -294,7 +294,8 @@
     "seaborn",
     "fromiter",
     "imag",
-    "imags"
+    "imags",
+    "filelock"
   ],
   "ignorePaths": [
     "node_modules/**",
