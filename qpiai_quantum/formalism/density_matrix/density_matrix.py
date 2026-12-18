@@ -785,9 +785,9 @@ class DensityMatrix(BaseDensityMatrix):
         """
 
         def ent(x):
-            return -np.where(x == 0, 0, x * np.log2(x)) - np.where(
-                x == 1, 0, (1 - x) * np.log2(1 - x)
-            )
+            if x == 1:
+                return np.float64(-0.0)
+            return -x * np.log2(x) - (1 - x) * np.log2(1 - x)
 
         value = self.concurrence()
 

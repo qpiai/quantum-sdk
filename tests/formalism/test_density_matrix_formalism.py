@@ -1,6 +1,7 @@
 """Tests for the formalism DensityMatrix class (density_matrix.py)."""
 
 import unittest
+import warnings
 import numpy as np
 
 from qpiai_quantum.formalism.density_matrix.density_matrix import DensityMatrix
@@ -320,7 +321,10 @@ class TestEOF(unittest.TestCase):
         rho = np.zeros((4, 4), dtype=complex)
         rho[0, 0] = 1.0
         dm = DensityMatrix(rho)
-        eof = dm.eof()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            eof = dm.eof()
+        self.assertIsInstance(eof, np.floating)
         self.assertAlmostEqual(eof, 0.0, places=5)
 
 
