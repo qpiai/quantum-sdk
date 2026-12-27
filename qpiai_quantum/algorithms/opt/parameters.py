@@ -217,7 +217,7 @@ def bind_parameters(
     in the order of :func:`circuit_parameters`, or a mapping from parameters
     (or their names) to values. A mapping may leave some parameters out; they
     stay symbolic, so the result is a smaller template. Numeric angles,
-    controls and composite bodies are kept.
+    controls, composite bodies and registers are kept.
 
     By default the circuit is left unchanged and a new one is returned;
     ``None`` returns an independent copy. With ``inplace=True`` the angles are
@@ -283,10 +283,29 @@ def bind_parameters(
         return finish(circuit)
 
     metadata = copy.deepcopy(circuit.icr.metadata or {})
-    result = Circuit(circuit.num_qubits, name=circuit.name, metadata=metadata)
+    registers = copy.deepcopy([*circuit.icr.qregs, *circuit.icr.cregs])
+    result = Circuit(*registers, name=circuit.name, metadata=metadata)
     for operation in circuit.icr.evolve:
         bound = copy.deepcopy(operation)
         if values is not None:
             assign_angles(bound, values)
         result.add_operation(bound)
     return finish(result)
+
+
+def bind_for_measurement(
+    circuit: Circuit, parameters: Iterable[float] | None
+) -> Circuit:
+    """Bind a solver's ansatz and give it one classical bit per qubit.
+
+    The solvers measure qubit ``i`` into classical bit ``i``, whatever
+    classical bits the ansatz itself declares.
+    """
+    bound = bind_parameters(circuit, parameters)
+    if bound.num_clbits == bound.num_qubits:
+        return bound
+    result = Circuit(bound.num_qubits, name=bound.name, metadata=bound.icr.metadata)
+    for operation in bound.icr.evolve:
+        result.add_operation(operation)
+    result.icr.parameter_order = bound.icr.parameter_order
+    return result

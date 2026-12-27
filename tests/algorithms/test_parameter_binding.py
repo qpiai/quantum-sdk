@@ -23,9 +23,11 @@ from qpiai_quantum.algorithms.opt.ansatz import (
 from qpiai_quantum.algorithms.opt.solvers import QAOASolver, VQESolver
 from qpiai_quantum.circuit import (
     Circuit,
+    ClassicalRegister,
     Parameter,
     ParameterExpression,
     ParameterVector,
+    QuantumRegister,
 )
 from qpiai_quantum.icr.circuitoperation import CircuitOperation, OperationType, RYGate
 from qpiai_quantum.icr.operationmodifiers import CustomControlOperation
@@ -716,3 +718,59 @@ def test_inplace_binding_fills_the_same_circuit_like_a_copy() -> None:
     ]
     assert filled.icr.metadata == copied.icr.metadata
     assert bind_parameters(filled, None, inplace=True) is filled
+
+
+def test_binding_keeps_more_classical_bits_than_qubits() -> None:
+    template = Circuit(1, 2)
+    template.rx(0, Parameter("t"))
+    template.measure(0, 0)
+    template.x(0)
+    template.measure(0, 1)
+    circuit = bind_parameters(template, [math.pi])
+    assert circuit.num_clbits == 2
+    counts = StatevectorSimulator().run(circuit, shots=8, seed=7).counts
+    assert counts == {"01": 8}
+    assert "creg c[2];" in template.to_qasm(parameters=[math.pi])
+
+
+def test_binding_keeps_fewer_classical_bits_than_qubits() -> None:
+    template = Circuit(3, 1)
+    template.rx(0, Parameter("t"))
+    template.measure(0, 0)
+    circuit = bind_parameters(template, [math.pi])
+    assert circuit.num_clbits == 1
+    counts = StatevectorSimulator().run(circuit, shots=8, seed=7).counts
+    assert counts == {"1": 8}
+    assert "creg c[1];" in template.to_qasm(parameters=[math.pi])
+
+
+def test_binding_copies_named_registers() -> None:
+    template = Circuit(
+        QuantumRegister(1, name="data"),
+        QuantumRegister(1, name="ancilla"),
+        ClassicalRegister(1, name="syndrome"),
+    )
+    template.rx(0, Parameter("t"))
+    for circuit in (bind_parameters(template, [0.3]), bind_parameters(template, None)):
+        assert circuit.icr.qregs == template.icr.qregs
+        assert circuit.icr.cregs == template.icr.cregs
+        assert circuit.icr.qregs[0] is not template.icr.qregs[0]
+
+
+@pytest.mark.parametrize("mode", ["qaoa", "vqe"])
+@pytest.mark.parametrize("num_clbits", [0, 1, 4])
+def test_solvers_measure_every_qubit_for_any_classical_width(
+    mode: str, num_clbits: int
+) -> None:
+    registers: list[Any] = [QuantumRegister(2, name="q")]
+    if num_clbits:
+        registers.append(ClassicalRegister(num_clbits, name="c"))
+    template = Circuit(*registers)
+    template.rx(0, Parameter("t"))
+    if mode == "vqe":
+        vqe = VQESolver(n_qubits=2, ansatz=lambda _: template, verbose=False)
+        circuit = vqe._build_circuit(vqe._get_ansatz(), np.array([math.pi]))
+    else:
+        circuit = bound(mode, template, [math.pi])
+    counts = StatevectorSimulator().run(circuit, shots=8, seed=7).counts
+    assert counts == {"01": 8}

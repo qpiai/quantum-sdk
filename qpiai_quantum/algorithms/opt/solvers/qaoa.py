@@ -8,7 +8,7 @@ from ....jobmanager import JobManager
 from ....jobmanager.job_result import JobResult
 from ...base import QuantumAlgorithm
 from ..ansatz.standard import SymbolicMixerError, standard_qaoa_ansatz
-from ..parameters import bind_parameters, count_parameters
+from ..parameters import bind_for_measurement, count_parameters
 from ..ansatz.hardware_efficient import hardware_efficient_ansatz
 from ...utils.optimizers import (
     adam_optimize,
@@ -405,7 +405,7 @@ class QAOASolver(QuantumAlgorithm):
                 raise ValueError(
                     "Custom ansatz width must match the problem's number of qubits"
                 )
-            circuit = bind_parameters(ansatz, parameters)
+            circuit = bind_for_measurement(ansatz, parameters)
         circuit.measure_all()
         return circuit
 
