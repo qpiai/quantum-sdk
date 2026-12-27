@@ -8,6 +8,15 @@ they are always listed under **Breaking**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `bind_parameters` keeps the circuit's registers, so
+  `Circuit.run(parameters=...)` and `Circuit.to_qasm(parameters=...)` keep its
+  classical-bit count. The bound copy always had one classical bit per qubit,
+  so binding `Circuit(1, 2)` with a measurement into bit 1 raised
+  `CircuitError`, and `Circuit(3, 1)` gave 3-bit counts. `inplace=True` was
+  not affected.
+
 ## [0.9.0] - 2026-12-17
 
 ### Breaking

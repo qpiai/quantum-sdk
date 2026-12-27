@@ -11,7 +11,7 @@ from ....results.base_result import BaseQuantumResult
 from ...base import QuantumAlgorithm
 from ..ansatz.hardware_efficient import hardware_efficient_ansatz, two_local_ansatz
 from ..ansatz.standard import standard_vqe_ansatz
-from ..parameters import bind_parameters, count_parameters
+from ..parameters import bind_for_measurement, count_parameters
 from ..differentiation import finite_difference
 from ...utils.optimizers import (
     adam_optimize,
@@ -225,7 +225,7 @@ class VQESolver(QuantumAlgorithm):
         Numeric angles without a binding stay fixed. The common QAOA/VQE binder
         validates vector length, sharing, scaling, and multi-angle gates.
         """
-        circuit = bind_parameters(ansatz, parameters)
+        circuit = bind_for_measurement(ansatz, parameters)
         if measure:
             circuit.measure_all()
         return circuit
